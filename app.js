@@ -1,4 +1,5 @@
 import { StorageService } from './services/storage.js';
+import { Chatbot } from './modules/chatbot.js';
 
 const routes = [
     { id: 'dashboard', title: 'Dashboard', icon: 'view-grid', file: './modules/dashboard.js' },
@@ -40,6 +41,7 @@ const icons = {
 function init() {
     renderNav();
     setupMobileMenu();
+    Chatbot.init();
 
     // Load first route or restore from hash
     const hash = window.location.hash.replace('#', '');
