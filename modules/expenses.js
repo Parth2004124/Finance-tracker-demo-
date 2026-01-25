@@ -197,10 +197,16 @@ export async function init() {
     setupSync(amountInput, amountRange);
     amountInput.addEventListener('input', updatePreview);
 
-    document.getElementById('btnMonthly').addEventListener('click', () => setFrequency('Monthly'));
-    document.getElementById('btnYearly').addEventListener('click', () => setFrequency('Yearly'));
-    document.getElementById('addExpenseBtn').addEventListener('click', addExpense);
-    document.getElementById('clearAllBtn').addEventListener('click', clearAll);
+    // Safe Event Binding Helper
+    const bind = (id, event, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, handler);
+    };
+
+    bind('btnMonthly', 'click', () => setFrequency('Monthly'));
+    bind('btnYearly', 'click', () => setFrequency('Yearly'));
+    bind('addExpenseBtn', 'click', addExpense);
+    bind('clearAllBtn', 'click', clearAll);
 
     // Initial
     setFrequency('Monthly'); // Default
