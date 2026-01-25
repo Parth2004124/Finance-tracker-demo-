@@ -203,7 +203,9 @@ export async function init() {
         const netWorth = assets - liabilities;
 
         // 2. Cash Flow
+        // 2. Cash Flow
         const sumValues = (arr, key) => (arr || []).reduce((sum, item) => {
+            if (!item) return sum;
             const val = Number(item[key]);
             return sum + (isNaN(val) ? 0 : val);
         }, 0);
