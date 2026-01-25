@@ -341,6 +341,7 @@ function renderChart(assets, liabilities, income, expense) {
 }
 
 function formatCurrency(num) {
+    if (isNaN(num) || num === null || num === undefined) return "₹0";
     return new Intl.NumberFormat('en-IN', {
         style: 'currency',
         currency: 'INR',
