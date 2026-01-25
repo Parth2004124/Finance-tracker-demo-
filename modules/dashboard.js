@@ -191,7 +191,13 @@ export async function init() {
             liabilities = (parseFloat(networthData.loans) || 0) + (parseFloat(networthData.otherLiabilities) || 0);
         }
         // Augment with real data if available
-        const realLoans = (emiData || []).reduce((sum, item) => sum + item.principal, 0);
+        // Note: sumValues is defined below, move definition up? 
+        // Or inline the safety check here.
+        const realLoans = (emiData || []).reduce((sum, item) => {
+            const val = Number(item?.principal);
+            return sum + (isNaN(val) ? 0 : val);
+        }, 0);
+
         if (realLoans > 0) liabilities = Math.max(liabilities, realLoans); // Use higher of manual or granular
 
         const netWorth = assets - liabilities;
@@ -235,7 +241,7 @@ export async function init() {
 
         // Investments
         document.getElementById('dashInvestments').innerText = formatCurrencyCompact(totalInvestmentValue + (sipMonthly * 12)); // Rough annual addition
-        document.getElementById('dashLumpsum').innerText = formatCurrencyCompact(lumpsum);
+        document.getElementById('dashLumpsum').innerText = formatCurrencyCompact(lumpsumInvested);
         document.getElementById('dashSIP').innerText = formatCurrency(sipMonthly);
 
         // Health
