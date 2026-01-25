@@ -196,8 +196,7 @@ export async function init() {
         let nwVal = -1;
         if (nwLoanEntryIdx !== -1) nwVal = networthData[nwLoanEntryIdx].amount;
 
-        // NUCLEAR DEBUG
-        alert(`DEBUG:\nReal Loans (EMI): ${realTotalLoans}\nNet Worth Entry: ${nwVal}\nLoans in List: ${JSON.stringify(emiData)}`);
+        if (nwLoanEntryIdx !== -1) nwVal = networthData[nwLoanEntryIdx].amount;
 
         // Debugging vars
         let nwLoanVal = 0;
