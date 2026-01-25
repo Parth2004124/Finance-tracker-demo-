@@ -197,9 +197,15 @@ export async function init() {
         const netWorth = assets - liabilities;
 
         // 2. Cash Flow
-        const monthlyIncome = (incomeData || []).reduce((sum, item) => sum + (item.monthlyVal || 0), 0);
-        const monthlyExpense = (expenseData || []).reduce((sum, item) => sum + (item.monthlyVal || 0), 0);
-        const monthlyEMI = (emiData || []).reduce((sum, item) => sum + item.emi, 0);
+        const sumValues = (arr, key) => (arr || []).reduce((sum, item) => {
+            const val = Number(item[key]);
+            return sum + (isNaN(val) ? 0 : val);
+        }, 0);
+
+        const monthlyIncome = sumValues(incomeData, 'monthlyVal');
+        const monthlyExpense = sumValues(expenseData, 'monthlyVal');
+        const monthlyEMI = sumValues(emiData, 'emi');
+
         const monthlyOutflow = monthlyExpense + monthlyEMI;
         const freeCash = monthlyIncome - monthlyOutflow;
 

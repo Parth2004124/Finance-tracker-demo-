@@ -306,9 +306,14 @@ export const Chatbot = {
             liabilities = (parseFloat(nw.loans) || 0) + (parseFloat(nw.otherLiabilities) || 0);
         }
 
-        const monthlyInc = (inc || []).reduce((s, i) => s + (i.monthlyVal || 0), 0);
-        const monthlyExp = (exp || []).reduce((s, i) => s + (i.monthlyVal || 0), 0);
-        const monthlyEmi = (emi || []).reduce((s, i) => s + i.emi, 0);
+        const safeSum = (arr, key) => (arr || []).reduce((s, i) => {
+            const v = Number(i[key]);
+            return s + (isNaN(v) ? 0 : v);
+        }, 0);
+
+        const monthlyInc = safeSum(inc, 'monthlyVal');
+        const monthlyExp = safeSum(exp, 'monthlyVal');
+        const monthlyEmi = safeSum(emi, 'emi');
         const totalExp = monthlyExp + monthlyEmi;
 
         return {
