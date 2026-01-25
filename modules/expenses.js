@@ -396,7 +396,10 @@ function renderList() {
             </div>
         `;
 
-        el.querySelector('.delete-btn').addEventListener('click', () => deleteItem(item.id));
+        const delBtn = el.querySelector('.delete-btn');
+        if (delBtn) {
+            delBtn.addEventListener('click', () => deleteItem(item.id));
+        }
         container.appendChild(el);
     });
 }
