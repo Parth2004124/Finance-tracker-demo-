@@ -221,8 +221,14 @@ export async function init() {
         el.addEventListener('input', updatePreview);
     });
 
-    document.getElementById('addInvestBtn').addEventListener('click', addInvestment);
-    document.getElementById('clearAllBtn').addEventListener('click', clearAll);
+    // Safe Event Binding Helper
+    const bind = (id, event, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener(event, handler);
+    };
+
+    bind('addInvestBtn', 'click', addInvestment);
+    bind('clearAllBtn', 'click', clearAll);
 
     updatePreview();
     renderList();
