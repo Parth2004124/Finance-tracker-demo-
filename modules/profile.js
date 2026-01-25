@@ -111,7 +111,13 @@ export async function init() {
 
     // Aggregates
     totalIncome = incData.reduce((sum, item) => {
-        const val = parseFloat(item.monthlyVal) || parseFloat(item.amount) || 0;
+        let val = Number(item.monthlyVal);
+        if (typeof val !== 'number' || isNaN(val)) {
+            val = Number(item.amount);
+        }
+        if (typeof val !== 'number' || isNaN(val)) {
+            val = 0;
+        }
         return sum + val;
     }, 0);
 

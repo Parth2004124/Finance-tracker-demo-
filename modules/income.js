@@ -163,7 +163,10 @@ async function save() {
     await StorageService.save('income', incomes);
 
     // Sync to Profile
-    const total = incomes.reduce((sum, item) => sum + item.annualVal, 0) / 12; // Monthly average
+    const total = incomes.reduce((sum, item) => {
+        const val = Number(item.annualVal);
+        return sum + (isNaN(val) ? 0 : val);
+    }, 0) / 12; // Monthly average
 
     // Silent update if profile exists (don't overwrite name/age if null, but if they exist keep them)
     if (profile) {
