@@ -374,6 +374,13 @@ export async function init() {
 
     } catch (e) {
         console.error("Dashboard Load Error", e);
+        const container = document.querySelector('.max-w-6xl');
+        if (container) {
+            const errDiv = document.createElement('div');
+            errDiv.className = "bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-4";
+            errDiv.innerHTML = `<strong class="font-bold">Error:</strong> <span class="block sm:inline">${e.message}</span><br/><small>${e.stack}</small>`;
+            container.prepend(errDiv);
+        }
     }
 }
 
