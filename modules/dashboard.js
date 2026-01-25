@@ -174,10 +174,11 @@ export async function init() {
             StorageService.load('profile')
         ]);
 
-        const profile = Array.isArray(profileData) ? (profileData[0] || {}) : profileData;
+        const profile = Array.isArray(profileData) ? (profileData[0] || {}) : (profileData || {});
 
         // Display Name
-        if (welcomeTitle && profile.name) {
+        const welcomeTitle = document.querySelector('h1.text-3xl');
+        if (welcomeTitle && profile && profile.name) {
             welcomeTitle.innerText = `Welcome back, ${profile.name.split(' ')[0]}!`;
         }
 
@@ -190,26 +191,11 @@ export async function init() {
 
         // Check Loans
         const realTotalLoans = sumList(emiData, 'principal');
-        // Relaxed check: Look for name OR isSystem to catch legacy entries
         const nwLoanEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Total Outstanding Loans') : -1;
 
-        let nwVal = -1;
-        if (nwLoanEntryIdx !== -1) nwVal = networthData[nwLoanEntryIdx].amount;
-
-        if (nwLoanEntryIdx !== -1) nwVal = networthData[nwLoanEntryIdx].amount;
-
-        // ASSET DEBUG
-        const assetEntries = Array.isArray(networthData) ? networthData.filter(e => e.type === 'Asset') : [];
-        const assetSum = assetEntries.reduce((s, e) => s + (e.amount || 0), 0);
-        alert(`ASSET DEBUG:\nTotal Entries: ${networthData ? networthData.length : 'null'}\nAsset Count: ${assetEntries.length}\nAsset Sum: ${assetSum}\nExample: ${JSON.stringify(assetEntries[0] || {})}`);
-
-        // Debugging vars
-        let nwLoanVal = 0;
-
         if (nwLoanEntryIdx !== -1) {
-            nwLoanVal = networthData[nwLoanEntryIdx].amount;
             // Entry exists, check mismatch
-            if (nwLoanVal !== realTotalLoans) {
+            if (networthData[nwLoanEntryIdx].amount !== realTotalLoans) {
                 if (realTotalLoans === 0) {
                     networthData.splice(nwLoanEntryIdx, 1); // Delete ghost
                 } else {
@@ -247,10 +233,17 @@ export async function init() {
             }
         }
 
-        // Debug Output
-        const debugMsg = `Sync: Loans=${realTotalLoans} | Inv=${sumInv}`;
+        // --- DATA DIAGNOSTICS (Visible in UI) ---
+        const nwCount = Array.isArray(networthData) ? networthData.length : 'N/A';
+        const assetEntries = Array.isArray(networthData) ? networthData.filter(e => e.type === 'Asset') : [];
+        const diagMsg = `L:${realTotalLoans} | I:${sumInv} | NW Items:${nwCount} | Assets:${assetEntries.length}`;
+
         const lastUpd = document.getElementById('lastUpdated');
-        if (lastUpd) lastUpd.innerText = debugMsg;
+        if (lastUpd) {
+            lastUpd.innerText = diagMsg;
+            // Highlight it so user sees it
+            lastUpd.className = "text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded";
+        }
 
         if (dataHealed && Array.isArray(networthData)) {
             console.log("Self-healed Net Worth data mismatch.");
