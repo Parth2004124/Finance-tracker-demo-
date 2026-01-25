@@ -110,7 +110,7 @@ export async function init() {
     profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
 
     // Aggregates
-    totalIncome = incData.reduce((sum, item) => sum + item.amount, 0);
+    totalIncome = incData.reduce((sum, item) => sum + (item.monthlyVal || item.amount || 0), 0);
 
     // Net Worth Calculation
     const totalAssets = nwData.filter(i => i.type === 'Asset').reduce((sum, i) => sum + i.amount, 0);
