@@ -153,14 +153,23 @@ export async function init() {
 
     try {
         // Parallel Data Fetch
-        const [networthData, investmentData, emiData, expenseData, incomeData, sipData] = await Promise.all([
+        const [networthData, investmentData, emiData, expenseData, incomeData, sipData, profileData] = await Promise.all([
             StorageService.load('networth'),
             StorageService.load('investments'),
             StorageService.load('emi'),
             StorageService.load('expenses'),
             StorageService.load('income'),
-            StorageService.load('sip')
+            StorageService.load('sip'),
+            StorageService.load('profile')
         ]);
+
+        const profile = Array.isArray(profileData) ? (profileData[0] || {}) : profileData;
+
+        // Display Name
+        const welcomeTitle = document.querySelector('h1.text-3xl');
+        if (welcomeTitle && profile.name) {
+            welcomeTitle.innerText = `Welcome back, ${profile.name.split(' ')[0]}!`;
+        }
 
         // --- Calculation Logic ---
 

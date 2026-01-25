@@ -170,14 +170,16 @@ export function render(container) {
 
 export async function init() {
     // 1. Restore & Interconnect
-    const [retData, invData, expData] = await Promise.all([
+    const [retData, invData, expData, profData] = await Promise.all([
         StorageService.load('retirement') || {},
         StorageService.load('investments') || [],
-        StorageService.load('expenses') || []
+        StorageService.load('expenses') || [],
+        StorageService.load('profile') || []
     ]);
 
     // Handle Array (Cloud/New) vs Object (Local/Legacy)
     savedData = Array.isArray(retData) ? (retData[0] || {}) : retData;
+    const profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
 
     // Auto-calculate defaults from other modules
     const realSavings = invData.reduce((sum, item) => sum + item.current, 0);
@@ -199,8 +201,13 @@ export async function init() {
 
     // Populate data if exists
     if (savedData.currentAge) currentAgeInput.value = savedData.currentAge;
+    else if (profile.age) currentAgeInput.value = profile.age;
+
     if (savedData.retirementAge) retirementAgeInput.value = savedData.retirementAge;
+    else if (profile.retirementAge) retirementAgeInput.value = profile.retirementAge;
+
     if (savedData.lifeExpectancy) lifeExpectancyRange.value = savedData.lifeExpectancy;
+    else if (profile.lifeExpectancy) lifeExpectancyRange.value = profile.lifeExpectancy;
 
     // Smart Defaults (Prioritize saved data, else use real data, else default)
     const defExpense = savedData.expense || (realMonthlyExpense > 0 ? realMonthlyExpense : 50000);
@@ -253,7 +260,19 @@ async function save() {
         returnRate: document.getElementById('returnRange').value
     };
     await StorageService.save('retirement', [data]);
-    showToast('Plan Saved');
+
+    // Sync back to Profile
+    const [profData] = await Promise.all([StorageService.load('profile') || []]);
+    const profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
+
+    if (profile) {
+        profile.age = parseInt(data.currentAge);
+        profile.retirementAge = parseInt(data.retirementAge);
+        profile.lifeExpectancy = parseInt(data.lifeExpectancy);
+        await StorageService.save('profile', [profile]);
+    }
+
+    showToast('Plan Saved & Profile Updated');
 }
 
 function initChart() {

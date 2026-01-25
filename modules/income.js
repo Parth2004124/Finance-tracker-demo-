@@ -1,6 +1,7 @@
 import { StorageService } from '../services/storage.js';
 
 let incomes = [];
+let profile = {};
 let myChart = null;
 let currentFrequency = 'Monthly';
 
@@ -122,8 +123,12 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    incomes = await StorageService.load('income') || [];
+    const [incData, profData] = await Promise.all([
+        StorageService.load('income') || [],
+        StorageService.load('profile') || []
+    ]);
+    incomes = incData;
+    profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
 
     // 2. Chart
     initChart();
@@ -156,6 +161,16 @@ function showToast(msg) {
 
 async function save() {
     await StorageService.save('income', incomes);
+
+    // Sync to Profile
+    const total = incomes.reduce((sum, item) => sum + item.annualVal, 0) / 12; // Monthly average
+
+    // Silent update if profile exists (don't overwrite name/age if null, but if they exist keep them)
+    if (profile) {
+        profile.monthlyIncome = total; // Add this field
+        await StorageService.save('profile', [profile]);
+    }
+
     showToast('Saved');
 }
 
