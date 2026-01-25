@@ -164,12 +164,44 @@ export function render(container) {
 
 export async function init() {
     // 1. Restore & Interconnect
-    const [invData, incData] = await Promise.all([
+    const [invData, incData, sipData] = await Promise.all([
         StorageService.load('investments') || [],
-        StorageService.load('income') || []
+        StorageService.load('income') || [],
+        StorageService.load('sip') || []
     ]);
     investments = invData;
     annualIncome = incData.reduce((sum, item) => sum + item.amount, 0) * 12;
+
+    // Auto-Add SIP Portfolio (Runtime Only)
+    // We treat the "Total Invested" as the cost basis, and "Total Maturity" as the current value?
+    // Actually no, SIP maturity is FUTURE value. 
+    // For "Current Portfolio", we should probably mostly care about "Monthly Investment".
+    // But to show it in the chart, let's show the "Projected" or just the "Running Monthly" flow?
+    // User asked "synced with investments". Usually, SIPs are investments. 
+    // Let's add a placeholder for "Active SIPs" effectively showing the committed monthly amount x 12 (annual) or just the accumulated value?
+    // Let's use the SIP module's "Total Invested" field which represents the full tenure amount? No.
+    // Let's adhere to "Investments" usually meaning "Assets held". 
+    // Since we don't track "how long SIP has run", we can't know current value. 
+    // We will show "SIP Commitment (Annual)" or something?
+    // Better: Show "SIP Goals Portfolio" as a projection.
+    // WAIT: Use the primitive logic: Invested = Monthly * 12 (Annualized flow), Current = Invested.
+    // OR: Just don't show it as an asset, but show it in the list?
+    // Let's show: Invested = 0, Current = 0? No that's useless.
+    // Let's show: Invested = Monthly * 12. Current = Monthly * 12. Just to represent the flow in the pie chart.
+    const monthlySIP = sipData.reduce((sum, s) => sum + s.investment, 0);
+    if (monthlySIP > 0) {
+        investments = investments.filter(i => !i.isSystem);
+        investments.push({
+            id: 'sys_sip',
+            isSystem: true,
+            name: 'SIP Portfolio (Annualized)',
+            type: 'Mutual Fund',
+            invested: monthlySIP * 12,
+            current: monthlySIP * 12, // Placeholder
+            diff: 0,
+            percent: 0
+        });
+    }
 
     // 2. Chart
     initChart();
@@ -205,7 +237,8 @@ function showToast(msg) {
 }
 
 async function save() {
-    await StorageService.save('investments', investments);
+    const dataToSave = investments.filter(i => !i.isSystem);
+    await StorageService.save('investments', dataToSave);
     showToast('Saved');
 }
 
@@ -357,9 +390,12 @@ function renderList() {
                     <p class="font-bold ${plClass}">${plText}</p>
                 </div>
                 
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                </button>
+                ${item.isSystem ?
+                `<span class="text-xs font-bold text-violet-400 bg-violet-50 px-2 py-1 rounded">Synced</span>` :
+                `<button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    </button>`
+            }
             </div>
         `;
 

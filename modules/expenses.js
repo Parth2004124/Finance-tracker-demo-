@@ -159,12 +159,31 @@ export function render(container) {
 
 export async function init() {
     // 1. Restore & Interconnect
-    const [expData, incData] = await Promise.all([
+    const [expData, incData, emiData] = await Promise.all([
         StorageService.load('expenses') || [],
-        StorageService.load('income') || []
+        StorageService.load('income') || [],
+        StorageService.load('emi') || []
     ]);
     expenses = expData;
     income = incData.reduce((sum, item) => sum + item.amount, 0);
+
+    // Auto-Add EMI Entry (Runtime Only)
+    const totalEMI = emiData.reduce((sum, item) => sum + item.emi, 0);
+    if (totalEMI > 0) {
+        // Remove old system entry if persists
+        expenses = expenses.filter(e => !e.isSystem);
+
+        expenses.push({
+            id: 'sys_emi',
+            isSystem: true,
+            name: 'Total EMI',
+            category: 'Other', // Or better category?
+            inputAmount: totalEMI,
+            frequency: 'Monthly',
+            monthlyVal: totalEMI,
+            annualVal: totalEMI * 12
+        });
+    }
 
     // 2. Chart
     initChart();
@@ -197,7 +216,8 @@ function showToast(msg) {
 }
 
 async function save() {
-    await StorageService.save('expenses', expenses);
+    const dataToSave = expenses.filter(e => !e.isSystem);
+    await StorageService.save('expenses', dataToSave);
     showToast('Saved');
 }
 
@@ -367,9 +387,12 @@ function renderList() {
                     <p class="text-xs text-gray-400 uppercase">Amount</p>
                     <p class="font-bold text-rose-600">${formatCurrency(item.inputAmount)}</p>
                 </div>
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                </button>
+                ${item.isSystem ?
+                `<span class="text-xs font-bold text-rose-400 bg-rose-50 px-2 py-1 rounded">Synced</span>` :
+                `<button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                    </button>`
+            }
             </div>
         `;
 
