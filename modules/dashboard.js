@@ -233,18 +233,6 @@ export async function init() {
             }
         }
 
-        // --- DATA DIAGNOSTICS (Visible in UI) ---
-        const nwCount = Array.isArray(networthData) ? networthData.length : 'N/A';
-        const assetEntries = Array.isArray(networthData) ? networthData.filter(e => e.type === 'Asset') : [];
-        const diagMsg = `L:${realTotalLoans} | I:${sumInv} | NW Items:${nwCount} | Assets:${assetEntries.length}`;
-
-        const lastUpd = document.getElementById('lastUpdated');
-        if (lastUpd) {
-            lastUpd.innerText = diagMsg;
-            // Highlight it so user sees it
-            lastUpd.className = "text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded";
-        }
-
         if (dataHealed && Array.isArray(networthData)) {
             console.log("Self-healed Net Worth data mismatch.");
             StorageService.save('networth', networthData);
@@ -271,7 +259,8 @@ export async function init() {
                 if (item.type === 'Asset') {
                     assets += amt;
                     // Calculate Liquid Assets for Emergency Fund
-                    if (['Bank/Cash', 'Details', 'Fixed Deposit', 'Stocks/MF'].includes(item.category) || item.category === 'Bank/Cash') {
+                    const cat = (item.category || '').trim();
+                    if (['Bank/Cash', 'Fixed Deposit', 'Stocks/MF'].includes(cat) || cat === 'Details' || item.category === 'Bank/Cash') {
                         liquidAssets += amt;
                     }
                 } else if (item.type === 'Liability') {
@@ -284,20 +273,8 @@ export async function init() {
             liabilities = parseVal(networthData.loans) + parseVal(networthData.otherLiabilities);
         }
 
-        // Augment with real data if available (Double counting check needed?)
-        // The net_worth.js module ALREADY syncs with real loans/investments (lines 439+ in net_worth.js).
-        // So `networthData` (storage 'networth') already contains the Granular data as system entries.
-        // We do NOT need to add `realLoans` again if they are already in the list.
-        // However, if the user hasn't opened Net Worth module, that sync might not have run.
-        // But `dashboard.js` just reads.
-
-        // Let's assume `networthData` is the source of truth for Net Worth.
-        // If it's empty, we might want to fallback to sum of parts, but `net_worth.js` handles that better.
-        // Let's rely on the array calculation above.
-
-        // Remove the extra "realLoans" addition which might double count if net_worth.js has synced.
-        // If the user's net worth is showing -545k, they likely have liabilities but 0 assets in the list.
-        // The user said "should be 455000", meaning Assets ~ 1M.
+        // Fallback for Liquid Assets
+        if (liquidAssets === 0 && assets > 0) liquidAssets = assets * 0.2; // Fallback assumption
 
         const netWorth = assets - liabilities;
 
@@ -345,27 +322,36 @@ export async function init() {
 
         // Health
         document.getElementById('savingsRate').innerText = `${Math.round(savingsRate)}%`;
-        document.getElementById('savingsRateBar').style.width = `${Math.min(100, savingsRate)}%`;
+        const sBar = document.getElementById('savingsRateBar');
+        if (sBar) sBar.style.width = `${Math.min(100, savingsRate)}%`;
+
         document.getElementById('dtiRatio').innerText = `${Math.round(dti)}%`;
-        document.getElementById('dtiBar').style.width = `${Math.min(100, dti)}%`;
+        const dBar = document.getElementById('dtiBar');
+        if (dBar) dBar.style.width = `${Math.min(100, dti)}%`;
 
         // Emergency Fund (Cash / Monthly Outflow)
-        // Assume "Cash" is typically "Bank/Cash" in Net Worth or just a portion of Assets.
-        // For accurate calc, we ideally need liquid assets. Let's approximate using total assets if granular not avail, or search for "Bank" type in Net Worth.
-        // Let's deduce Liquid Assets from networth data if possible, else simplified.
-        // Emergency Fund (Cash / Monthly Outflow)
-        // liquidAssets is calculated in Section 1 (Net Worth Parsing)
-        if (liquidAssets === 0 && assets > 0) liquidAssets = assets * 0.2; // Fallback assumption
 
-        const runway = monthlyOutflow > 0 ? (liquidAssets / monthlyOutflow) : 0;
-        document.getElementById('emergencyRatio').innerText = `${runway.toFixed(1)} Mo`;
-        document.getElementById('emergencyBar').style.width = `${Math.min(100, (runway / 6) * 100)}%`;
+        let runwayText = "0 Mo";
+        let runwayVal = 0;
 
-        // Color coding
+        if (monthlyOutflow > 0) {
+            runwayVal = liquidAssets / monthlyOutflow;
+            runwayText = `${runwayVal.toFixed(1)} Mo`;
+        } else if (liquidAssets > 0) {
+            runwayText = "∞ Safe"; // Zero expenses but has cash
+            runwayVal = 100; // Full bar
+        } else {
+            runwayText = "N/A"; // No cash, no expenses
+        }
+
+        document.getElementById('emergencyRatio').innerText = runwayText;
         const eBar = document.getElementById('emergencyBar');
-        if (runway < 3) eBar.className = "bg-red-500 h-full";
-        else if (runway < 6) eBar.className = "bg-yellow-500 h-full";
-        else eBar.className = "bg-green-500 h-full";
+        if (eBar) {
+            eBar.style.width = `${Math.min(100, (runwayVal / 6) * 100)}%`;
+            if (runwayVal < 3) eBar.className = "bg-red-500 h-full";
+            else if (runwayVal < 6) eBar.className = "bg-yellow-500 h-full";
+            else eBar.className = "bg-green-500 h-full";
+        }
 
         // --- Chart ---
         renderChart(assets, liabilities, monthlyIncome, monthlyOutflow);
