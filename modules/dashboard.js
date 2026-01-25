@@ -184,33 +184,32 @@ export async function init() {
 
         // --- Calculation Logic ---
 
+        // Helper to safely parse any value (string/number/null)
+        const parseVal = (val) => {
+            if (!val) return 0;
+            if (typeof val === 'number') return val;
+            let str = String(val).replace(/,/g, '').replace(/[^\d.-]/g, ''); // Strip commas and symbols
+            const num = Number(str);
+            return isNaN(num) ? 0 : num;
+        };
+
         // 1. Net Worth
         let assets = 0, liabilities = 0;
         if (networthData) {
-            assets = (parseFloat(networthData.cash) || 0) + (parseFloat(networthData.investments) || 0) + (parseFloat(networthData.property) || 0);
-            liabilities = (parseFloat(networthData.loans) || 0) + (parseFloat(networthData.otherLiabilities) || 0);
+            assets = parseVal(networthData.cash) + parseVal(networthData.investments) + parseVal(networthData.property);
+            liabilities = parseVal(networthData.loans) + parseVal(networthData.otherLiabilities);
         }
         // Augment with real data if available
-        // Note: sumValues is defined below, move definition up? 
-        // Or inline the safety check here.
-        const realLoans = (emiData || []).reduce((sum, item) => {
-            const val = Number(item?.principal);
-            return sum + (isNaN(val) ? 0 : val);
-        }, 0);
+        const realLoans = (emiData || []).reduce((sum, item) => sum + parseVal(item?.principal), 0);
 
         if (realLoans > 0) liabilities = Math.max(liabilities, realLoans); // Use higher of manual or granular
 
         const netWorth = assets - liabilities;
 
         // 2. Cash Flow
-        // 2. Cash Flow
         const sumValues = (arr, key) => (arr || []).reduce((sum, item) => {
             if (!item) return sum;
-            let raw = item[key];
-            // Handle formatted strings like "1,000"
-            if (typeof raw === 'string') raw = raw.replace(/,/g, '').trim();
-            const val = Number(raw);
-            return sum + (isNaN(val) ? 0 : val);
+            return sum + parseVal(item[key]);
         }, 0);
 
         const monthlyIncome = sumValues(incomeData, 'monthlyVal');
