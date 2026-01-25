@@ -371,6 +371,8 @@ function updateDashboard() {
 
 // Utils
 function setupSync(numInput, rngInput) {
+    if (!numInput || !rngInput) return;
+
     numInput.addEventListener('input', () => {
         rngInput.value = numInput.value;
     });
