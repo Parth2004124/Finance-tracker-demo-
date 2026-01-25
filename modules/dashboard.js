@@ -206,7 +206,10 @@ export async function init() {
         // 2. Cash Flow
         const sumValues = (arr, key) => (arr || []).reduce((sum, item) => {
             if (!item) return sum;
-            const val = Number(item[key]);
+            let raw = item[key];
+            // Handle formatted strings like "1,000"
+            if (typeof raw === 'string') raw = raw.replace(/,/g, '').trim();
+            const val = Number(raw);
             return sum + (isNaN(val) ? 0 : val);
         }, 0);
 
