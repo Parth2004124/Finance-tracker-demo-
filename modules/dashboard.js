@@ -195,14 +195,41 @@ export async function init() {
 
         // 1. Net Worth
         let assets = 0, liabilities = 0;
-        if (networthData) {
+        let liquidAssets = 0; // For Emergency Fund
+
+        if (Array.isArray(networthData)) {
+            networthData.forEach(item => {
+                const amt = parseVal(item.amount);
+                if (item.type === 'Asset') {
+                    assets += amt;
+                    // Calculate Liquid Assets for Emergency Fund
+                    if (['Bank/Cash', 'Details', 'Fixed Deposit', 'Stocks/MF'].includes(item.category) || item.category === 'Bank/Cash') {
+                        liquidAssets += amt;
+                    }
+                } else if (item.type === 'Liability') {
+                    liabilities += amt;
+                }
+            });
+        } else if (networthData) {
+            // Legacy object fallback (just in case)
             assets = parseVal(networthData.cash) + parseVal(networthData.investments) + parseVal(networthData.property);
             liabilities = parseVal(networthData.loans) + parseVal(networthData.otherLiabilities);
         }
-        // Augment with real data if available
-        const realLoans = (emiData || []).reduce((sum, item) => sum + parseVal(item?.principal), 0);
 
-        if (realLoans > 0) liabilities = Math.max(liabilities, realLoans); // Use higher of manual or granular
+        // Augment with real data if available (Double counting check needed?)
+        // The net_worth.js module ALREADY syncs with real loans/investments (lines 439+ in net_worth.js).
+        // So `networthData` (storage 'networth') already contains the Granular data as system entries.
+        // We do NOT need to add `realLoans` again if they are already in the list.
+        // However, if the user hasn't opened Net Worth module, that sync might not have run.
+        // But `dashboard.js` just reads.
+
+        // Let's assume `networthData` is the source of truth for Net Worth.
+        // If it's empty, we might want to fallback to sum of parts, but `net_worth.js` handles that better.
+        // Let's rely on the array calculation above.
+
+        // Remove the extra "realLoans" addition which might double count if net_worth.js has synced.
+        // If the user's net worth is showing -545k, they likely have liabilities but 0 assets in the list.
+        // The user said "should be 455000", meaning Assets ~ 1M.
 
         const netWorth = assets - liabilities;
 
@@ -258,11 +285,9 @@ export async function init() {
         // Assume "Cash" is typically "Bank/Cash" in Net Worth or just a portion of Assets.
         // For accurate calc, we ideally need liquid assets. Let's approximate using total assets if granular not avail, or search for "Bank" type in Net Worth.
         // Let's deduce Liquid Assets from networth data if possible, else simplified.
-        let liquidAssets = 0;
-        if (Array.isArray(networthData)) {
-            liquidAssets = networthData.filter(i => i.type === 'Asset' && (i.category === 'Bank/Cash' || i.category === 'Fixed Deposit' || i.category === 'Other')).reduce((s, i) => s + i.amount, 0);
-        }
-        if (liquidAssets === 0 && assets > 0) liquidAssets = assets * 0.2; // Fallback assumption if no granular data
+        // Emergency Fund (Cash / Monthly Outflow)
+        // liquidAssets is calculated in Section 1 (Net Worth Parsing)
+        if (liquidAssets === 0 && assets > 0) liquidAssets = assets * 0.2; // Fallback assumption
 
         const runway = monthlyOutflow > 0 ? (liquidAssets / monthlyOutflow) : 0;
         document.getElementById('emergencyRatio').innerText = `${runway.toFixed(1)} Mo`;
