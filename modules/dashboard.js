@@ -198,6 +198,11 @@ export async function init() {
 
         if (nwLoanEntryIdx !== -1) nwVal = networthData[nwLoanEntryIdx].amount;
 
+        // ASSET DEBUG
+        const assetEntries = Array.isArray(networthData) ? networthData.filter(e => e.type === 'Asset') : [];
+        const assetSum = assetEntries.reduce((s, e) => s + (e.amount || 0), 0);
+        alert(`ASSET DEBUG:\nTotal Entries: ${networthData ? networthData.length : 'null'}\nAsset Count: ${assetEntries.length}\nAsset Sum: ${assetSum}\nExample: ${JSON.stringify(assetEntries[0] || {})}`);
+
         // Debugging vars
         let nwLoanVal = 0;
 
