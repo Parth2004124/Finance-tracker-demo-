@@ -191,11 +191,16 @@ export async function init() {
 
         // Check Loans
         const realTotalLoans = sumList(emiData, 'principal');
-        const nwLoanEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.isSystem && e.name === 'Total Outstanding Loans') : -1;
+        // Relaxed check: Look for name OR isSystem to catch legacy entries
+        const nwLoanEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Total Outstanding Loans') : -1;
+
+        // Debugging vars
+        let nwLoanVal = 0;
 
         if (nwLoanEntryIdx !== -1) {
+            nwLoanVal = networthData[nwLoanEntryIdx].amount;
             // Entry exists, check mismatch
-            if (networthData[nwLoanEntryIdx].amount !== realTotalLoans) {
+            if (nwLoanVal !== realTotalLoans) {
                 if (realTotalLoans === 0) {
                     networthData.splice(nwLoanEntryIdx, 1); // Delete ghost
                 } else {
@@ -217,14 +222,10 @@ export async function init() {
         }
 
         // Check Investments (same logic)
-        const realTotalInv = sumList(investmentData, 'current'); // assuming 'current' value
-        // Note: investmentData structure might need verification. 
-        // Earlier code used: `invData.reduce((sum, item) => sum + item.amount, 0)` -> wait, verify property 'amount' vs 'current'
-        // In net_worth.js I used `item.current`. In dashboard line 250 I used `item.amount`.
-        // Let's check a safe fallback.
+        // Note: investmentData uses 'current' property, defaulting to amount if missing
         const sumInv = (investmentData || []).reduce((sum, item) => sum + (item.current || item.amount || 0), 0);
 
-        const nwInvEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.isSystem && e.name === 'Investment Portfolio') : -1;
+        const nwInvEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Investment Portfolio') : -1;
 
         if (nwInvEntryIdx !== -1) {
             if (networthData[nwInvEntryIdx].amount !== sumInv) {
@@ -236,6 +237,11 @@ export async function init() {
                 dataHealed = true;
             }
         }
+
+        // Debug Output
+        const debugMsg = `Sync: Loans=${realTotalLoans} | Inv=${sumInv}`;
+        const lastUpd = document.getElementById('lastUpdated');
+        if (lastUpd) lastUpd.innerText = debugMsg;
 
         if (dataHealed && Array.isArray(networthData)) {
             console.log("Self-healed Net Worth data mismatch.");
