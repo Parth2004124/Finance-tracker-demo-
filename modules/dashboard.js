@@ -254,18 +254,6 @@ export async function init() {
         document.getElementById('dtiRatio').innerText = `${Math.round(dti)}%`;
         document.getElementById('dtiBar').style.width = `${Math.min(100, dti)}%`;
 
-        // ... (Emergency Fund omitted for brevity if not changing) ...
-
-        // This was likely correct in original, I'm just showing the critical fix above.
-        // Let's target the exact block.
-        document.getElementById('dashSIP').innerText = formatCurrency(sipMonthly);
-
-        // Health
-        document.getElementById('savingsRate').innerText = `${Math.round(savingsRate)}%`;
-        document.getElementById('savingsRateBar').style.width = `${Math.min(100, savingsRate)}%`;
-        document.getElementById('dtiRatio').innerText = `${Math.round(dti)}%`;
-        document.getElementById('dtiBar').style.width = `${Math.min(100, dti)}%`;
-
         // Emergency Fund (Cash / Monthly Outflow)
         // Assume "Cash" is typically "Bank/Cash" in Net Worth or just a portion of Assets.
         // For accurate calc, we ideally need liquid assets. Let's approximate using total assets if granular not avail, or search for "Bank" type in Net Worth.
@@ -295,63 +283,70 @@ export async function init() {
 }
 
 function renderChart(assets, liabilities, income, expense) {
-    const ctx = document.getElementById('allocationChart').getContext('2d');
+    try {
+        const canvas = document.getElementById('allocationChart');
+        if (!canvas) return;
 
-    if (Chart.getChart("allocationChart")) {
-        Chart.getChart("allocationChart").destroy();
-    }
+        const ctx = canvas.getContext('2d');
 
-    // Prepare data
-    // We'll show a mixed bar chart: 
-    // Left bar: Asset vs Liability
-    // Right bar: Income vs Expense
+        if (typeof Chart === 'undefined') {
+            console.warn("Chart.js not loaded");
+            return;
+        }
 
-    myChart = new Chart(ctx, {
-        type: 'bar',
-        data: {
-            labels: ['Wealth Balance', 'Monthly Cash Flow'],
-            datasets: [
-                {
-                    label: 'Positive (Assets/Income)',
-                    data: [assets, income],
-                    backgroundColor: '#4F46E5', // Indigo
-                    borderRadius: 6,
-                    barPercentage: 0.5
-                },
-                {
-                    label: 'Negative (Liabilities/Expense)',
-                    data: [liabilities, expense],
-                    backgroundColor: '#EF4444', // Red
-                    borderRadius: 6,
-                    barPercentage: 0.5
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 6 } },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrencyCompact(context.parsed.y);
+        if (Chart.getChart("allocationChart")) {
+            Chart.getChart("allocationChart").destroy();
+        }
+
+        myChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: ['Wealth Balance', 'Monthly Cash Flow'],
+                datasets: [
+                    {
+                        label: 'Positive (Assets/Income)',
+                        data: [assets, income],
+                        backgroundColor: '#4F46E5', // Indigo
+                        borderRadius: 6,
+                        barPercentage: 0.5
+                    },
+                    {
+                        label: 'Negative (Liabilities/Expense)',
+                        data: [liabilities, expense],
+                        backgroundColor: '#EF4444', // Red
+                        borderRadius: 6,
+                        barPercentage: 0.5
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 6 } },
+                    tooltip: {
+                        callbacks: {
+                            label: function (context) {
+                                return ' ' + formatCurrencyCompact(context.parsed.y);
+                            }
                         }
                     }
-                }
-            },
-            scales: {
-                y: {
-                    beginAtZero: true,
-                    grid: { display: false },
-                    ticks: { callback: (val) => formatCurrencyCompact(val) }
                 },
-                x: {
-                    grid: { display: false }
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        grid: { display: false },
+                        ticks: { callback: (val) => formatCurrencyCompact(val) }
+                    },
+                    x: {
+                        grid: { display: false }
+                    }
                 }
             }
-        }
-    });
+        });
+    } catch (e) {
+        console.error("Chart render error:", e);
+    }
 }
 
 function formatCurrency(num) {
