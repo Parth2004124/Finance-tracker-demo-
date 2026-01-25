@@ -2,6 +2,7 @@ import { StorageService } from '../services/storage.js';
 
 let myChart = null;
 let savedData = {};
+let activeSIP = 0;
 
 export function render(container) {
     container.innerHTML = `
@@ -170,16 +171,18 @@ export function render(container) {
 
 export async function init() {
     // 1. Restore & Interconnect
-    const [retData, invData, expData, profData] = await Promise.all([
+    const [retData, invData, expData, profData, sipData] = await Promise.all([
         StorageService.load('retirement') || {},
         StorageService.load('investments') || [],
         StorageService.load('expenses') || [],
-        StorageService.load('profile') || []
+        StorageService.load('profile') || [],
+        StorageService.load('sip') || []
     ]);
 
     // Handle Array (Cloud/New) vs Object (Local/Legacy)
     savedData = Array.isArray(retData) ? (retData[0] || {}) : retData;
     const profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
+    const activeSIP = sipData.reduce((sum, s) => sum + s.investment, 0);
 
     // Auto-calculate defaults from other modules
     const realSavings = invData.reduce((sum, item) => sum + item.current, 0);
@@ -237,7 +240,7 @@ export async function init() {
     document.getElementById('savePlannerBtn').addEventListener('click', save);
 
     updateLabels();
-    calculate();
+    calculate(activeSIP);
 }
 
 function showToast(msg) {
@@ -385,9 +388,26 @@ function calculate() {
         }
     }
 
-    // UI
+    // UI Updates
     document.getElementById('corpusDisplay').innerText = formatCurrencyCompact(corpusNeeded);
-    document.getElementById('sipDisplay').innerText = formatCurrency(sipRequired);
+
+    const sipDisplay = document.getElementById('sipDisplay');
+    const extraNeeded = Math.max(0, sipRequired - activeSIP);
+
+    if (activeSIP > 0) {
+        // Advanced Display if user has active SIPs
+        if (extraNeeded > 0) {
+            sipDisplay.innerHTML = `<span class="text-orange-200">${formatCurrency(extraNeeded)}</span> <span class="text-xs text-white/60"> (+${formatCurrencyCompact(activeSIP)} active)</span>`;
+            sipDisplay.parentElement.querySelector('p:last-child').innerText = `Add this to your current SIPs`;
+        } else {
+            sipDisplay.innerHTML = `<span class="text-green-300">Goal Met!</span>`;
+            sipDisplay.parentElement.querySelector('p:last-child').innerText = `Your current ${formatCurrencyCompact(activeSIP)} SIP is enough`;
+        }
+    } else {
+        // Standard Display
+        sipDisplay.innerText = formatCurrency(sipRequired);
+    }
+
     document.getElementById('futureExpenseDisplay').innerText = formatCurrency(futureMonthlyExpense);
     document.getElementById('futureSavingsDisplay').innerText = formatCurrencyCompact(fvSavings);
 

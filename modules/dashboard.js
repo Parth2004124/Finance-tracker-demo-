@@ -130,7 +130,18 @@ export function render(container) {
                             <div class="w-full bg-gray-200 h-1.5 rounded-full overflow-hidden">
                                 <div class="bg-amber-500 h-full" style="width: 0%" id="dtiBar"></div>
                             </div>
-                            <p class="text-[10px] text-gray-400 mt-2">Recommended: <30%</p>
+                        </div>
+                        
+                        <!-- Emergency Fund -->
+                        <div class="p-4 border border-gray-100 rounded-2xl bg-gray-50/50">
+                            <div class="flex justify-between items-center mb-1">
+                                <span class="text-xs font-bold text-gray-500 uppercase">Emergency Fund</span>
+                                <span class="text-sm font-bold text-teal-600" id="emergencyRatio">0 Mo</span>
+                            </div>
+                            <div class="w-full bg-gray-200 h-1.5 rounded-full overflow-hidden">
+                                <div class="bg-teal-500 h-full" style="width: 0%" id="emergencyBar"></div>
+                            </div>
+                            <p class="text-[10px] text-gray-400 mt-2">Recommended: 6 Months</p>
                         </div>
                     </div>
                     
@@ -226,6 +237,26 @@ export async function init() {
         document.getElementById('savingsRateBar').style.width = `${Math.min(100, savingsRate)}%`;
         document.getElementById('dtiRatio').innerText = `${Math.round(dti)}%`;
         document.getElementById('dtiBar').style.width = `${Math.min(100, dti)}%`;
+
+        // Emergency Fund (Cash / Monthly Outflow)
+        // Assume "Cash" is typically "Bank/Cash" in Net Worth or just a portion of Assets.
+        // For accurate calc, we ideally need liquid assets. Let's approximate using total assets if granular not avail, or search for "Bank" type in Net Worth.
+        // Let's deduce Liquid Assets from networth data if possible, else simplified.
+        let liquidAssets = 0;
+        if (Array.isArray(networthData)) {
+            liquidAssets = networthData.filter(i => i.type === 'Asset' && (i.category === 'Bank/Cash' || i.category === 'Fixed Deposit' || i.category === 'Other')).reduce((s, i) => s + i.amount, 0);
+        }
+        if (liquidAssets === 0 && assets > 0) liquidAssets = assets * 0.2; // Fallback assumption if no granular data
+
+        const runway = monthlyOutflow > 0 ? (liquidAssets / monthlyOutflow) : 0;
+        document.getElementById('emergencyRatio').innerText = `${runway.toFixed(1)} Mo`;
+        document.getElementById('emergencyBar').style.width = `${Math.min(100, (runway / 6) * 100)}%`;
+
+        // Color coding
+        const eBar = document.getElementById('emergencyBar');
+        if (runway < 3) eBar.className = "bg-red-500 h-full";
+        else if (runway < 6) eBar.className = "bg-yellow-500 h-full";
+        else eBar.className = "bg-green-500 h-full";
 
         // --- Chart ---
         renderChart(assets, liabilities, monthlyIncome, monthlyOutflow);
