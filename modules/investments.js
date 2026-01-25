@@ -208,6 +208,8 @@ export async function init() {
 
     // 3. UI
     const investedInput = document.getElementById('investedInput');
+    if (!investedInput) return; // Stop if view switched (Async race condition fix)
+
     const investedRange = document.getElementById('investedRange');
     const currentInput = document.getElementById('currentInput');
     const currentRange = document.getElementById('currentRange');

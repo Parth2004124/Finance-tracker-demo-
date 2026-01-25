@@ -190,6 +190,8 @@ export async function init() {
 
     // 3. UI
     const amountInput = document.getElementById('amountInput');
+    if (!amountInput) return; // Stop if view switched
+
     const amountRange = document.getElementById('amountRange');
 
     setupSync(amountInput, amountRange);
