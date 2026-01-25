@@ -245,7 +245,19 @@ export async function init() {
 
         // Investments
         document.getElementById('dashInvestments').innerText = formatCurrencyCompact(totalInvestmentValue + (sipMonthly * 12)); // Rough annual addition
-        document.getElementById('dashLumpsum').innerText = formatCurrencyCompact(lumpsumInvested);
+        document.getElementById('dashLumpsum').innerText = formatCurrencyCompact(lumpsum);
+        document.getElementById('dashSIP').innerText = formatCurrency(sipMonthly);
+
+        // Health
+        document.getElementById('savingsRate').innerText = `${Math.round(savingsRate)}%`;
+        document.getElementById('savingsRateBar').style.width = `${Math.min(100, savingsRate)}%`;
+        document.getElementById('dtiRatio').innerText = `${Math.round(dti)}%`;
+        document.getElementById('dtiBar').style.width = `${Math.min(100, dti)}%`;
+
+        // ... (Emergency Fund omitted for brevity if not changing) ...
+
+        // This was likely correct in original, I'm just showing the critical fix above.
+        // Let's target the exact block.
         document.getElementById('dashSIP').innerText = formatCurrency(sipMonthly);
 
         // Health
