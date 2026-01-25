@@ -240,7 +240,7 @@ export async function init() {
     document.getElementById('savePlannerBtn').addEventListener('click', save);
 
     updateLabels();
-    calculate(activeSIP);
+    calculate();
 }
 
 function showToast(msg) {
