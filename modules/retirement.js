@@ -176,7 +176,8 @@ export async function init() {
         StorageService.load('expenses') || []
     ]);
 
-    savedData = retData;
+    // Handle Array (Cloud/New) vs Object (Local/Legacy)
+    savedData = Array.isArray(retData) ? (retData[0] || {}) : retData;
 
     // Auto-calculate defaults from other modules
     const realSavings = invData.reduce((sum, item) => sum + item.current, 0);
@@ -251,7 +252,7 @@ async function save() {
         inflation: document.getElementById('inflationRange').value,
         returnRate: document.getElementById('returnRange').value
     };
-    await StorageService.save('retirement', data);
+    await StorageService.save('retirement', [data]);
     showToast('Plan Saved');
 }
 
