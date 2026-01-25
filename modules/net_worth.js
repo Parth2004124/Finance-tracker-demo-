@@ -440,16 +440,13 @@ function syncExternalData(invData, emiData) {
     let modified = false;
 
     // 1. Sync Investments (Assets)
-    const accessInvCats = ['Stocks/MF', 'Gold/Jewelry', 'Real Estate', 'Bank/Cash'];
-    // Just sum up everything from investments module into a single "Investment Portfolio" entry or split?
-    // Let's do a single system entry to avoid duplicates.
-    const totalInv = invData.reduce((sum, item) => sum + item.current, 0);
+    const totalInv = (invData || []).reduce((sum, item) => sum + item.current, 0);
+    const invIdx = entries.findIndex(e => e.isSystem && e.name === 'Investment Portfolio');
 
     if (totalInv > 0) {
-        const idx = entries.findIndex(e => e.isSystem && e.name === 'Investment Portfolio');
-        if (idx >= 0) {
-            if (entries[idx].amount !== totalInv) {
-                entries[idx].amount = totalInv;
+        if (invIdx >= 0) {
+            if (entries[invIdx].amount !== totalInv) {
+                entries[invIdx].amount = totalInv;
                 modified = true;
             }
         } else {
@@ -463,15 +460,24 @@ function syncExternalData(invData, emiData) {
             });
             modified = true;
         }
+    } else {
+        // Remove if exists and is now 0
+        if (invIdx >= 0) {
+            entries.splice(invIdx, 1);
+            modified = true;
+        }
     }
 
     // 2. Sync Loans (Liabilities)
-    const totalLoans = emiData.reduce((sum, item) => sum + item.principal, 0);
+    const totalLoans = (emiData || []).reduce((sum, item) => sum + item.principal, 0);
+    // Note: Re-find index because splice above might have shifted it (rare but possible if index order matters)
+    // Actually safe to just findIndex again.
+    const loanIdx = entries.findIndex(e => e.isSystem && e.name === 'Total Outstanding Loans');
+
     if (totalLoans > 0) {
-        const idx = entries.findIndex(e => e.isSystem && e.name === 'Total Outstanding Loans');
-        if (idx >= 0) {
-            if (entries[idx].amount !== totalLoans) {
-                entries[idx].amount = totalLoans;
+        if (loanIdx >= 0) {
+            if (entries[loanIdx].amount !== totalLoans) {
+                entries[loanIdx].amount = totalLoans;
                 modified = true;
             }
         } else {
@@ -483,6 +489,12 @@ function syncExternalData(invData, emiData) {
                 category: 'Personal Loan',
                 amount: totalLoans
             });
+            modified = true;
+        }
+    } else {
+        // Remove if exists and is now 0 (Loan Deleted)
+        if (loanIdx >= 0) {
+            entries.splice(loanIdx, 1);
             modified = true;
         }
     }
