@@ -353,6 +353,7 @@ function formatCurrency(num) {
 }
 
 function formatCurrencyCompact(num) {
+    if (isNaN(num) || num === null || num === undefined) return "₹0";
     return new Intl.NumberFormat('en-IN', {
         style: 'currency',
         currency: 'INR',
