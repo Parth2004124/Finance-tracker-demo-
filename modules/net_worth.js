@@ -149,8 +149,16 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    entries = await StorageService.load('networth') || [];
+    // 1. Restore & Interconnect
+    const [nwData, invData, emiData] = await Promise.all([
+        StorageService.load('networth') || [],
+        StorageService.load('investments') || [],
+        StorageService.load('emi') || []
+    ]);
+    entries = nwData;
+
+    // Auto-Sync External Data
+    syncExternalData(invData, emiData);
 
     // 2. Chart
     initChart();
@@ -180,9 +188,9 @@ function showToast(msg) {
     }
 }
 
-async function save() {
+async function save(silent = false) {
     await StorageService.save('networth', entries);
-    showToast('Saved');
+    if (!silent) showToast('Saved');
 }
 
 function initChart() {
@@ -342,7 +350,21 @@ function renderLists() {
     assets.reverse().forEach(item => {
         const div = document.createElement('div');
         div.className = 'list-item bg-white p-3 rounded-xl border border-gray-100 shadow-sm flex justify-between items-center gap-3 group';
-        div.innerHTML = `
+        if (item.isSystem) {
+            div.innerHTML = `
+                <div class="flex flex-col">
+                    <span class="font-bold text-teal-800 text-sm flex items-center gap-1">
+                        ${item.name} 
+                        <svg class="w-3 h-3 text-teal-400" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+                    </span>
+                    <span class="text-[10px] text-teal-500 uppercase font-semibold">Synced Automatically</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span class="font-bold text-sm text-teal-600">${formatCurrency(item.amount)}</span>
+                </div>
+            `;
+        } else {
+            div.innerHTML = `
             <div class="flex flex-col">
                 <span class="font-bold text-gray-700 text-sm">${item.name}</span>
                 <span class="text-[10px] text-gray-400 uppercase font-semibold">${item.category}</span>
@@ -353,15 +375,30 @@ function renderLists() {
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                 </button>
             </div>
-        `;
-        div.querySelector('.delete-btn').addEventListener('click', () => deleteEntry(item.id));
+            `;
+            div.querySelector('.delete-btn').addEventListener('click', () => deleteEntry(item.id));
+        }
         assetList.appendChild(div);
     });
 
     liabilities.reverse().forEach(item => {
         const div = document.createElement('div');
         div.className = 'list-item bg-white p-3 rounded-xl border border-gray-100 shadow-sm flex justify-between items-center gap-3 group';
-        div.innerHTML = `
+        if (item.isSystem) {
+            div.innerHTML = `
+                <div class="flex flex-col">
+                    <span class="font-bold text-red-800 text-sm flex items-center gap-1">
+                        ${item.name}
+                        <svg class="w-3 h-3 text-red-400" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+                    </span>
+                    <span class="text-[10px] text-red-400 uppercase font-semibold">Synced Automatically</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span class="font-bold text-sm text-red-500">${formatCurrency(item.amount)}</span>
+                </div>
+            `;
+        } else {
+            div.innerHTML = `
             <div class="flex flex-col">
                 <span class="font-bold text-gray-700 text-sm">${item.name}</span>
                 <span class="text-[10px] text-gray-400 uppercase font-semibold">${item.category}</span>
@@ -372,8 +409,9 @@ function renderLists() {
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                 </button>
             </div>
-        `;
-        div.querySelector('.delete-btn').addEventListener('click', () => deleteEntry(item.id));
+            `;
+            div.querySelector('.delete-btn').addEventListener('click', () => deleteEntry(item.id));
+        }
         liabilityList.appendChild(div);
     });
 }
@@ -396,6 +434,60 @@ function updateDashboard() {
         myChart.data.datasets[0].data = [totalAssets, totalLiabilities];
         myChart.update();
     }
+}
+
+function syncExternalData(invData, emiData) {
+    let modified = false;
+
+    // 1. Sync Investments (Assets)
+    const accessInvCats = ['Stocks/MF', 'Gold/Jewelry', 'Real Estate', 'Bank/Cash'];
+    // Just sum up everything from investments module into a single "Investment Portfolio" entry or split?
+    // Let's do a single system entry to avoid duplicates.
+    const totalInv = invData.reduce((sum, item) => sum + item.current, 0);
+
+    if (totalInv > 0) {
+        const idx = entries.findIndex(e => e.isSystem && e.name === 'Investment Portfolio');
+        if (idx >= 0) {
+            if (entries[idx].amount !== totalInv) {
+                entries[idx].amount = totalInv;
+                modified = true;
+            }
+        } else {
+            entries.push({
+                id: 'sys_inv',
+                isSystem: true,
+                type: 'Asset',
+                name: 'Investment Portfolio',
+                category: 'Stocks/MF',
+                amount: totalInv
+            });
+            modified = true;
+        }
+    }
+
+    // 2. Sync Loans (Liabilities)
+    const totalLoans = emiData.reduce((sum, item) => sum + item.principal, 0);
+    if (totalLoans > 0) {
+        const idx = entries.findIndex(e => e.isSystem && e.name === 'Total Outstanding Loans');
+        if (idx >= 0) {
+            if (entries[idx].amount !== totalLoans) {
+                entries[idx].amount = totalLoans;
+                modified = true;
+            }
+        } else {
+            entries.push({
+                id: 'sys_emi',
+                isSystem: true,
+                type: 'Liability',
+                name: 'Total Outstanding Loans',
+                category: 'Personal Loan',
+                amount: totalLoans
+            });
+            modified = true;
+        }
+    }
+
+    if (modified) save(true); // Save silently
 }
 
 // Utils

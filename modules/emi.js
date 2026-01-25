@@ -1,6 +1,7 @@
 import { StorageService } from '../services/storage.js';
 
 let loans = [];
+let monthlyIncome = 0; // Cached
 let myChart = null;
 
 export function render(container) {
@@ -136,8 +137,13 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore State
-    loans = await StorageService.load('emi') || [];
+    // 1. Restore State & Interconnect
+    const [emiData, incData] = await Promise.all([
+        StorageService.load('emi') || [],
+        StorageService.load('income') || []
+    ]);
+    loans = emiData;
+    monthlyIncome = incData.reduce((sum, item) => sum + item.amount, 0);
 
     // 2. Init Chart
     initChart();
@@ -358,6 +364,16 @@ function updateDashboard() {
     document.getElementById('totalMonthlyEMI').innerText = formatCurrency(totalMonthly);
     document.getElementById('totalPrincipal').innerText = formatCurrency(totalPrincipal);
     document.getElementById('totalInterest').innerText = formatCurrency(totalInterest);
+
+    // Dynamic Debt-to-Income Ratio
+    if (monthlyIncome > 0) {
+        const dti = ((totalMonthly / monthlyIncome) * 100).toFixed(1);
+        const cardTitle = document.querySelector('.text-indigo-200.text-xs');
+        if (cardTitle) {
+            const color = dti > 40 ? 'text-red-300' : 'text-indigo-200';
+            cardTitle.innerHTML = `Total Monthly EMI <span class="${color} ml-2">(${dti}% of Income)</span>`;
+        }
+    }
 
     if (myChart) {
         if (loans.length === 0) {

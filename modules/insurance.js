@@ -1,6 +1,7 @@
 import { StorageService } from '../services/storage.js';
 
 let policies = [];
+let annualIncome = 0; // Cached
 let myChart = null;
 
 // Colors & Icons
@@ -163,8 +164,13 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    policies = await StorageService.load('insurance') || [];
+    // 1. Restore & Interconnect
+    const [insData, incData] = await Promise.all([
+        StorageService.load('insurance') || [],
+        StorageService.load('income') || []
+    ]);
+    policies = insData;
+    annualIncome = incData.reduce((sum, item) => sum + item.amount, 0) * 12;
 
     // 2. Chart
     initChart();
@@ -388,6 +394,23 @@ function updateDashboard() {
 
     document.getElementById('totalPremiumDisplay').innerText = formatCurrency(totalAnnualPremium);
     document.getElementById('totalCoverDisplay').innerText = formatCurrencyCompact(totalCover);
+
+    // Dynamic Coverage Gap
+    if (annualIncome > 0) {
+        const idealCover = annualIncome * 15; // 15x Rule
+        const percent = ((totalCover / idealCover) * 100).toFixed(0);
+
+        const subtext = document.querySelector('.text-indigo-200.text-xs:last-of-type'); // Targeted
+        // Actually the second one is "Total Coverage" label. Let's find the 'text-xl' p tag's parent or sibling.
+        // Easier to just update the text-indigo-200 below "Total Coverage" if it existed.
+        // Let's modify the HTML slightly via JS to append this info.
+
+        const coverLabel = document.querySelectorAll('.text-indigo-200.text-xs.font-bold')[1];
+        if (coverLabel) {
+            const color = percent >= 100 ? 'text-green-300' : 'text-red-300';
+            coverLabel.innerHTML = `Total Coverage <span class="${color}">(${percent}% of Ideal)</span>`;
+        }
+    }
 
     const typeTotals = {};
     policies.forEach(item => {

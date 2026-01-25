@@ -1,6 +1,7 @@
 import { StorageService } from '../services/storage.js';
 
 let investments = [];
+let annualIncome = 0; // Cached
 let myChart = null;
 
 // Colors & Icons
@@ -162,8 +163,13 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    investments = await StorageService.load('investments') || [];
+    // 1. Restore & Interconnect
+    const [invData, incData] = await Promise.all([
+        StorageService.load('investments') || [],
+        StorageService.load('income') || []
+    ]);
+    investments = invData;
+    annualIncome = incData.reduce((sum, item) => sum + item.amount, 0) * 12;
 
     // 2. Chart
     initChart();
@@ -369,6 +375,13 @@ function updateDashboard() {
     const totalPercent = totalInvested > 0 ? (totalDiff / totalInvested) * 100 : 0;
 
     document.getElementById('totalValueDisplay').innerText = formatCurrency(totalValue);
+
+    // Dynamic Income Benchmark
+    if (annualIncome > 0) {
+        const ratio = (totalValue / annualIncome).toFixed(1);
+        const subtext = document.querySelector('.text-violet-200.text-xs');
+        if (subtext) subtext.innerHTML = `Portfolio Value <span class="opacity-75">(${ratio}x Annual Income)</span>`;
+    }
     document.getElementById('totalInvestedDisplay').innerText = formatCurrencyCompact(totalInvested);
 
     const plDisplay = document.getElementById('totalPLDisplay');

@@ -169,8 +169,18 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    savedData = await StorageService.load('retirement') || {};
+    // 1. Restore & Interconnect
+    const [retData, invData, expData] = await Promise.all([
+        StorageService.load('retirement') || {},
+        StorageService.load('investments') || [],
+        StorageService.load('expenses') || []
+    ]);
+
+    savedData = retData;
+
+    // Auto-calculate defaults from other modules
+    const realSavings = invData.reduce((sum, item) => sum + item.current, 0);
+    const realMonthlyExpense = expData.reduce((sum, item) => sum + item.monthlyVal, 0);
 
     // 2. Chart
     initChart();
@@ -190,8 +200,20 @@ export async function init() {
     if (savedData.currentAge) currentAgeInput.value = savedData.currentAge;
     if (savedData.retirementAge) retirementAgeInput.value = savedData.retirementAge;
     if (savedData.lifeExpectancy) lifeExpectancyRange.value = savedData.lifeExpectancy;
-    if (savedData.expense) { expenseInput.value = savedData.expense; expenseRange.value = savedData.expense; }
-    if (savedData.savings) { savingsInput.value = savedData.savings; savingsRange.value = savedData.savings; }
+
+    // Smart Defaults (Prioritize saved data, else use real data, else default)
+    const defExpense = savedData.expense || (realMonthlyExpense > 0 ? realMonthlyExpense : 50000);
+    const defSavings = savedData.savings || (realSavings > 0 ? realSavings : 500000);
+
+    expenseInput.value = defExpense;
+    expenseRange.value = defExpense;
+    savingsInput.value = defSavings;
+    savingsRange.value = defSavings;
+
+    // Show toast if we auto-detected data
+    if (!savedData.expense && (realMonthlyExpense > 0 || realSavings > 0)) {
+        showToast('Synced with Portfolio & Expenses');
+    }
     if (savedData.inflation) inflationRange.value = savedData.inflation;
     if (savedData.returnRate) returnRange.value = savedData.returnRate;
 

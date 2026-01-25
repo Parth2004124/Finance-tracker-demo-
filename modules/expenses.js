@@ -1,6 +1,7 @@
 import { StorageService } from '../services/storage.js';
 
 let expenses = [];
+let income = 0; // Cached income
 let myChart = null;
 let currentFrequency = 'Monthly';
 
@@ -157,8 +158,13 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    expenses = await StorageService.load('expenses') || [];
+    // 1. Restore & Interconnect
+    const [expData, incData] = await Promise.all([
+        StorageService.load('expenses') || [],
+        StorageService.load('income') || []
+    ]);
+    expenses = expData;
+    income = incData.reduce((sum, item) => sum + item.amount, 0);
 
     // 2. Chart
     initChart();
@@ -374,6 +380,17 @@ function renderList() {
 
 function updateDashboard() {
     const totalMonthly = expenses.reduce((sum, item) => sum + item.monthlyVal, 0);
+
+    // Dynamic Income Update
+    if (income > 0) {
+        const percent = ((totalMonthly / income) * 100).toFixed(1);
+        const cardTitle = document.querySelector('.text-rose-100');
+        if (cardTitle) {
+            // Check threshold
+            const color = percent > 100 ? 'text-red-200' : 'text-rose-100';
+            cardTitle.innerHTML = `Spending <span class="${color}">${percent}%</span> of Income`;
+        }
+    }
     const totalAnnual = expenses.reduce((sum, item) => sum + item.annualVal, 0);
 
     document.getElementById('totalMonthlyDisplay').innerText = formatCurrency(totalMonthly);
