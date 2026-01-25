@@ -177,7 +177,6 @@ export async function init() {
         const profile = Array.isArray(profileData) ? (profileData[0] || {}) : profileData;
 
         // Display Name
-        const welcomeTitle = document.querySelector('h1.text-3xl');
         if (welcomeTitle && profile.name) {
             welcomeTitle.innerText = `Welcome back, ${profile.name.split(' ')[0]}!`;
         }
@@ -193,6 +192,12 @@ export async function init() {
         const realTotalLoans = sumList(emiData, 'principal');
         // Relaxed check: Look for name OR isSystem to catch legacy entries
         const nwLoanEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Total Outstanding Loans') : -1;
+
+        let nwVal = -1;
+        if (nwLoanEntryIdx !== -1) nwVal = networthData[nwLoanEntryIdx].amount;
+
+        // NUCLEAR DEBUG
+        alert(`DEBUG:\nReal Loans (EMI): ${realTotalLoans}\nNet Worth Entry: ${nwVal}\nLoans in List: ${JSON.stringify(emiData)}`);
 
         // Debugging vars
         let nwLoanVal = 0;
