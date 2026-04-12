@@ -187,7 +187,7 @@ export async function init() {
         let dataHealed = false;
 
         // Helper to safe sum
-        const sumList = (list, key) => (list || []).reduce((s, i) => s + (key ? (i[key] || 0) : (i || 0)), 0);
+        const sumList = (list, key) => (list || []).reduce((s, i) => s + (Number(key ? (i[key] || 0) : (i || 0)) || 0), 0);
 
         // Check Loans
         const realTotalLoans = sumList(emiData, 'principal');
@@ -218,7 +218,7 @@ export async function init() {
 
         // Check Investments (same logic)
         // Note: investmentData uses 'current' property, defaulting to amount if missing
-        const sumInv = (investmentData || []).reduce((sum, item) => sum + (item.current || item.amount || 0), 0);
+        const sumInv = (investmentData || []).reduce((sum, item) => sum + (Number(item.current) || Number(item.amount) || 0), 0);
 
         const nwInvEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Investment Portfolio') : -1;
 
@@ -292,8 +292,8 @@ export async function init() {
         const freeCash = monthlyIncome - monthlyOutflow;
 
         // 3. Investments
-        const lumpsum = (investmentData || []).reduce((sum, item) => sum + item.amount, 0);
-        const sipMonthly = (sipData || []).reduce((sum, item) => sum + item.investment, 0);
+        const lumpsum = (investmentData || []).reduce((sum, item) => sum + (Number(item.amount) || Number(item.invested) || 0), 0);
+        const sipMonthly = (sipData || []).reduce((sum, item) => sum + (Number(item.investment) || 0), 0);
         const totalInvestmentValue = lumpsum; // Start with manual, SIP value is projected so we might just show flow
 
         // --- Ratios ---

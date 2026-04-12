@@ -417,8 +417,8 @@ function renderLists() {
 }
 
 function updateDashboard() {
-    const totalAssets = entries.filter(e => e.type === 'Asset').reduce((sum, e) => sum + e.amount, 0);
-    const totalLiabilities = entries.filter(e => e.type === 'Liability').reduce((sum, e) => sum + e.amount, 0);
+    const totalAssets = entries.filter(e => e.type === 'Asset').reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const totalLiabilities = entries.filter(e => e.type === 'Liability').reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
     const netWorth = totalAssets - totalLiabilities;
 
     document.getElementById('totalAssetsDisplay').innerText = formatCurrencyCompact(totalAssets);
@@ -440,7 +440,7 @@ function syncExternalData(invData, emiData) {
     let modified = false;
 
     // 1. Sync Investments (Assets)
-    const totalInv = (invData || []).reduce((sum, item) => sum + item.current, 0);
+    const totalInv = (invData || []).reduce((sum, item) => sum + (Number(item.current) || Number(item.amount) || 0), 0);
     const invIdx = entries.findIndex(e => e.isSystem && e.name === 'Investment Portfolio');
 
     if (totalInv > 0) {
@@ -469,7 +469,7 @@ function syncExternalData(invData, emiData) {
     }
 
     // 2. Sync Loans (Liabilities)
-    const totalLoans = (emiData || []).reduce((sum, item) => sum + item.principal, 0);
+    const totalLoans = (emiData || []).reduce((sum, item) => sum + (Number(item.principal) || 0), 0);
     // Note: Re-find index because splice above might have shifted it (rare but possible if index order matters)
     // Actually safe to just findIndex again.
     const loanIdx = entries.findIndex(e => e.isSystem && e.name === 'Total Outstanding Loans');

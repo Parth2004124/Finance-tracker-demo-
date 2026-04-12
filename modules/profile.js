@@ -122,8 +122,8 @@ export async function init() {
     }, 0);
 
     // Net Worth Calculation
-    const totalAssets = nwData.filter(i => i.type === 'Asset').reduce((sum, i) => sum + i.amount, 0);
-    const totalLiabilities = nwData.filter(i => i.type === 'Liability').reduce((sum, i) => sum + i.amount, 0);
+    const totalAssets = nwData.filter(i => i.type === 'Asset').reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+    const totalLiabilities = nwData.filter(i => i.type === 'Liability').reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
     netWorth = totalAssets - totalLiabilities;
 
     // 2. Bind UI
