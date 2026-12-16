@@ -1,25 +1,21 @@
 import { StorageService } from '../services/storage.js';
+import { toMonthly, toAnnual, summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let expenses = [];
-let income = 0; // Cached income
+let monthlyIncome = 0;
+let monthlyEmi = 0;
 let myChart = null;
 let currentFrequency = 'Monthly';
 
-// Categories & Colors
 const categoryColors = {
-    'Housing': '#E11D48',      // Rose 600
-    'Food': '#F43F5E',         // Rose 500
-    'Transport': '#FB7185',    // Rose 400
-    'Utilities': '#FDA4AF',    // Rose 300
-    'Health': '#FECDD3',       // Rose 200
-    'Entertainment': '#DB2777',// Pink 600
-    'Shopping': '#BE185D',     // Pink 700
-    'Other': '#9F1239'         // Rose 800
+    'Housing': '#E11D48', 'Food': '#F43F5E', 'Transport': '#FB7185', 'Utilities': '#FDA4AF',
+    'Health': '#FECDD3', 'Entertainment': '#DB2777', 'Shopping': '#BE185D', 'Other': '#9F1239', 'Loan EMIs': '#881337',
 };
 
 const categoryIcons = {
     'Housing': '🏠', 'Food': '🍔', 'Transport': '🚗', 'Utilities': '💡',
-    'Health': '💊', 'Entertainment': '🎬', 'Shopping': '🛍️', 'Other': '📝'
+    'Health': '💊', 'Entertainment': '🎬', 'Shopping': '🛍️', 'Other': '📝', 'Loan EMIs': '🏦',
 };
 
 export function render(container) {
@@ -158,95 +154,49 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore & Interconnect
-    const [expData, incData, emiData] = await Promise.all([
-        StorageService.load('expenses') || [],
-        StorageService.load('income') || [],
-        StorageService.load('emi') || []
-    ]);
-    expenses = expData;
-    income = incData.reduce((sum, item) => sum + item.amount, 0);
+    const state = await StorageService.loadAll(['expenses', 'income', 'emi']);
+    expenses = state.expenses;
+    const summary = summarize(state);
+    monthlyIncome = summary.monthlyIncome;
+    monthlyEmi = summary.monthlyEmi; // shown as a read-only row, never saved
 
-    // Auto-Add EMI Entry (Runtime Only)
-    const totalEMI = emiData.reduce((sum, item) => sum + item.emi, 0);
-    if (totalEMI > 0) {
-        // Remove old system entry if persists
-        expenses = expenses.filter(e => !e.isSystem);
-
-        expenses.push({
-            id: 'sys_emi',
-            isSystem: true,
-            name: 'Total EMI',
-            category: 'Other', // Or better category?
-            inputAmount: totalEMI,
-            frequency: 'Monthly',
-            monthlyVal: totalEMI,
-            annualVal: totalEMI * 12
-        });
-    }
-
-    // 2. Chart
     initChart();
+    syncInputs(document.getElementById('amountInput'), document.getElementById('amountRange'), updatePreview);
 
-    // 3. UI
-    const amountInput = document.getElementById('amountInput');
-    if (!amountInput) return; // Stop if view switched
+    document.getElementById('btnMonthly').addEventListener('click', () => setFrequency('Monthly'));
+    document.getElementById('btnYearly').addEventListener('click', () => setFrequency('Yearly'));
+    document.getElementById('addExpenseBtn').addEventListener('click', addExpense);
+    document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
-    const amountRange = document.getElementById('amountRange');
+    setFrequency('Monthly');
+    refresh();
+}
 
-    setupSync(amountInput, amountRange);
-    amountInput.addEventListener('input', updatePreview);
+/** User expenses plus the derived EMI row from the EMI Portfolio. */
+function rows() {
+    const list = [...expenses];
+    if (monthlyEmi > 0) {
+        list.push({ id: 'sys_emi', isSystem: true, name: 'Loan EMIs (from EMI Portfolio)', category: 'Loan EMIs', inputAmount: monthlyEmi, frequency: 'Monthly' });
+    }
+    return list;
+}
 
-    // Safe Event Binding Helper
-    const bind = (id, event, handler) => {
-        const el = document.getElementById(id);
-        if (el) el.addEventListener(event, handler);
-    };
+async function save() {
+    await StorageService.save('expenses', expenses);
+    showToast('Saved');
+}
 
-    bind('btnMonthly', 'click', () => setFrequency('Monthly'));
-    bind('btnYearly', 'click', () => setFrequency('Yearly'));
-    bind('addExpenseBtn', 'click', addExpense);
-    bind('clearAllBtn', 'click', clearAll);
-
-    // Initial
-    setFrequency('Monthly'); // Default
+function refresh() {
     renderList();
     updateDashboard();
 }
 
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
-}
-
-async function save() {
-    const dataToSave = expenses.filter(e => !e.isSystem);
-    await StorageService.save('expenses', dataToSave);
-    showToast('Saved');
-}
-
 function initChart() {
-    const ctx = document.getElementById('expenseChart').getContext('2d');
-
-    if (Chart.getChart("expenseChart")) {
-        Chart.getChart("expenseChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('expenseChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
-        data: {
-            labels: [],
-            datasets: [{
-                data: [],
-                backgroundColor: [],
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
+        data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderWidth: 0, hoverOffset: 4 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -255,125 +205,78 @@ function initChart() {
                 legend: { position: 'right', labels: { boxWidth: 12, font: { family: "'Inter', sans-serif", size: 10 } } },
                 tooltip: {
                     callbacks: {
-                        label: function (context) {
-                            let label = ' ' + formatCurrency(context.parsed);
-                            let total = context.dataset.data.reduce((a, b) => a + b, 0);
-                            let percentage = ((context.parsed / total) * 100).toFixed(1) + '%';
-                            return label + ' (' + percentage + ')';
-                        }
-                    }
-                }
-            }
-        }
+                        label: (context) => {
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            return ` ${formatCurrency(context.parsed)} (${((context.parsed / total) * 100).toFixed(1)}%)`;
+                        },
+                    },
+                },
+            },
+        },
     });
 }
 
 function setFrequency(freq) {
     currentFrequency = freq;
-
-    const btnMonthly = document.getElementById('btnMonthly');
-    const btnYearly = document.getElementById('btnYearly');
-
-    if (freq === 'Monthly') {
-        btnMonthly.classList.add('bg-white', 'text-rose-600', 'shadow-sm');
-        btnMonthly.classList.remove('text-gray-500');
-        btnYearly.classList.remove('bg-white', 'text-rose-600', 'shadow-sm');
-        btnYearly.classList.add('text-gray-500');
-    } else {
-        btnYearly.classList.add('bg-white', 'text-rose-600', 'shadow-sm');
-        btnYearly.classList.remove('text-gray-500');
-        btnMonthly.classList.remove('bg-white', 'text-rose-600', 'shadow-sm');
-        btnMonthly.classList.add('text-gray-500');
-    }
+    const on = ['bg-white', 'text-rose-600', 'shadow-sm'];
+    const [active, inactive] = freq === 'Monthly'
+        ? [document.getElementById('btnMonthly'), document.getElementById('btnYearly')]
+        : [document.getElementById('btnYearly'), document.getElementById('btnMonthly')];
+    active.classList.add(...on); active.classList.remove('text-gray-500');
+    inactive.classList.remove(...on); inactive.classList.add('text-gray-500');
     updatePreview();
 }
 
 function updatePreview() {
     const amount = parseFloat(document.getElementById('amountInput').value) || 0;
-    let annual = 0;
-
-    if (currentFrequency === 'Monthly') {
-        annual = amount * 12;
-    } else {
-        annual = amount;
-    }
-
-    document.getElementById('previewAnnual').innerText = formatCurrencyCompact(annual);
+    document.getElementById('previewAnnual').innerText = formatCurrencyCompact(toAnnual(amount, currentFrequency));
 }
 
 function addExpense() {
     const nameInput = document.getElementById('expenseName');
-    const amountInput = document.getElementById('amountInput');
-    const categoryInput = document.getElementById('categoryInput');
+    const amount = parseFloat(document.getElementById('amountInput').value);
+    if (!(amount > 0)) return showToast('Enter an amount above zero');
 
-    const name = nameInput.value.trim() || `Item ${expenses.length + 1}`;
-    const amount = parseFloat(amountInput.value);
-    const category = categoryInput.value;
-
-    if (!amount) return;
-
-    let monthlyVal = 0;
-    let annualVal = 0;
-
-    if (currentFrequency === 'Monthly') {
-        monthlyVal = amount;
-        annualVal = amount * 12;
-    } else {
-        monthlyVal = amount / 12;
-        annualVal = amount;
-    }
-
-    const expense = {
+    expenses.push({
         id: Date.now(),
-        name,
-        category,
+        name: nameInput.value.trim() || `Item ${expenses.length + 1}`,
+        category: document.getElementById('categoryInput').value,
         inputAmount: amount,
         frequency: currentFrequency,
-        monthlyVal,
-        annualVal
-    };
-
-    expenses.push(expense);
+    });
     save();
-
-    nameInput.value = "";
+    nameInput.value = '';
     nameInput.focus();
-
-    renderList();
-    updateDashboard();
+    refresh();
 }
 
 function deleteItem(id) {
     expenses = expenses.filter(i => i.id !== id);
     save();
-    renderList();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure?')) {
-        expenses = [];
-        save();
-        renderList();
-        updateDashboard();
-    }
+    if (!confirm('Remove all expenses?')) return;
+    expenses = [];
+    save();
+    refresh();
 }
 
 function renderList() {
     const container = document.getElementById('listContainer');
     const emptyState = document.getElementById('emptyState');
-    const badge = document.getElementById('expenseCountBadge');
+    const list = rows();
+    document.getElementById('expenseCountBadge').innerText = expenses.length;
 
     container.innerHTML = '';
-    badge.innerText = expenses.length;
-
-    if (expenses.length === 0) {
+    if (list.length === 0) {
         container.appendChild(emptyState);
         emptyState.style.display = 'flex';
         return;
     }
 
-    [...expenses].reverse().forEach(item => {
+    [...list].reverse().forEach(item => {
         const el = document.createElement('div');
         el.className = 'expense-item bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4 relative group hover:shadow-md transition-all';
         el.innerHTML = `
@@ -382,104 +285,48 @@ function renderList() {
                     <span class="text-sm">${categoryIcons[item.category] || '💸'}</span>
                 </div>
                 <div>
-                    <h4 class="font-bold text-gray-800">${item.name}</h4>
+                    <h4 class="font-bold text-gray-800">${escapeHtml(item.name)}</h4>
                     <div class="flex gap-2 text-[10px] font-bold uppercase tracking-wide">
-                        <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${item.category}</span>
-                        <span class="inline-block px-2 py-0.5 rounded bg-rose-50 text-rose-400">${item.frequency}</span>
+                        <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${escapeHtml(item.category)}</span>
+                        <span class="inline-block px-2 py-0.5 rounded bg-rose-50 text-rose-400">${escapeHtml(item.frequency)}</span>
                     </div>
                 </div>
             </div>
-            
             <div class="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
                 <div class="text-right">
                     <p class="text-xs text-gray-400 uppercase">Amount</p>
                     <p class="font-bold text-rose-600">${formatCurrency(item.inputAmount)}</p>
                 </div>
-                ${item.isSystem ?
-                `<span class="text-xs font-bold text-rose-400 bg-rose-50 px-2 py-1 rounded">Synced</span>` :
-                `<button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
+                ${item.isSystem
+                    ? '<span class="text-xs font-bold text-rose-400 bg-rose-50 px-2 py-1 rounded">Synced</span>'
+                    : `<button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" aria-label="Delete ${escapeHtml(item.name)}">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                    </button>`
-            }
+                    </button>`}
             </div>
         `;
-
-        const delBtn = el.querySelector('.delete-btn');
-        if (delBtn) {
-            delBtn.addEventListener('click', () => deleteItem(item.id));
-        }
+        el.querySelector('.delete-btn')?.addEventListener('click', () => deleteItem(item.id));
         container.appendChild(el);
     });
 }
 
 function updateDashboard() {
-    const totalMonthly = expenses.reduce((sum, item) => sum + item.monthlyVal, 0);
+    const list = rows();
+    const totalMonthly = list.reduce((s, i) => s + toMonthly(i.inputAmount, i.frequency), 0);
+    const totalAnnual = totalMonthly * 12;
 
-    // Dynamic Income Update
-    if (income > 0) {
-        const percent = ((totalMonthly / income) * 100).toFixed(1);
-        const cardTitle = document.querySelector('.text-rose-100');
-        if (cardTitle) {
-            // Check threshold
-            const color = percent > 100 ? 'text-red-200' : 'text-rose-100';
-            cardTitle.innerHTML = `Spending <span class="${color}">${percent}%</span> of Income`;
-        }
+    const cardTitle = document.querySelector('.text-rose-100');
+    if (cardTitle && monthlyIncome > 0) {
+        const percent = (totalMonthly / monthlyIncome) * 100;
+        cardTitle.innerHTML = `Spending <span class="${percent > 100 ? 'text-red-200' : 'text-rose-100'}">${percent.toFixed(1)}%</span> of Income`;
     }
-    const totalAnnual = expenses.reduce((sum, item) => sum + item.annualVal, 0);
-
     document.getElementById('totalMonthlyDisplay').innerText = formatCurrency(totalMonthly);
     document.getElementById('totalAnnualDisplay').innerText = formatCurrencyCompact(totalAnnual);
 
-    // Group by Category
     const catTotals = {};
-    expenses.forEach(item => {
-        catTotals[item.category] = (catTotals[item.category] || 0) + item.annualVal;
-    });
-
+    list.forEach(i => { catTotals[i.category] = (catTotals[i.category] || 0) + toAnnual(i.inputAmount, i.frequency); });
     const labels = Object.keys(catTotals);
-    const data = Object.values(catTotals);
-    const bgColors = labels.map(cat => categoryColors[cat] || '#ccc');
-
-    if (myChart) {
-        if (expenses.length === 0) {
-            myChart.data.labels = [];
-            myChart.data.datasets[0].data = [];
-        } else {
-            myChart.data.labels = labels;
-            myChart.data.datasets[0].data = data;
-            myChart.data.datasets[0].backgroundColor = bgColors;
-        }
-        myChart.update();
-    }
-}
-
-// Utils
-
-function setupSync(numInput, rngInput) {
-    if (!numInput || !rngInput) return;
-
-    numInput.addEventListener('input', () => {
-        rngInput.value = numInput.value;
-    });
-    rngInput.addEventListener('input', () => {
-        numInput.value = rngInput.value;
-        updatePreview();
-    });
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.data.labels = labels;
+    myChart.data.datasets[0].data = Object.values(catTotals);
+    myChart.data.datasets[0].backgroundColor = labels.map(c => categoryColors[c] || '#ccc');
+    myChart.update();
 }

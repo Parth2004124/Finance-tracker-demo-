@@ -1,4 +1,6 @@
 import { StorageService } from '../services/storage.js';
+import { sipFutureValue, sipSummary } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let sips = [];
 let myChart = null;
@@ -140,43 +142,18 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore
-    sips = await StorageService.load('sip') || [];
+    sips = await StorageService.load('sip');
 
-    // 2. Chart
     initChart();
-
-    // 3. UI logic
-    const investmentInput = document.getElementById('investmentInput');
-    const investmentRange = document.getElementById('investmentRange');
-    const rateInput = document.getElementById('rateInput');
-    const rateRange = document.getElementById('rateRange');
-    const tenureInput = document.getElementById('tenureInput');
-    const tenureRange = document.getElementById('tenureRange');
-
-    setupSync(investmentInput, investmentRange);
-    setupSync(rateInput, rateRange);
-    setupSync(tenureInput, tenureRange);
-
-    [investmentInput, rateInput, tenureInput].forEach(el => {
-        el.addEventListener('input', updatePreview);
-    });
+    syncInputs(document.getElementById('investmentInput'), document.getElementById('investmentRange'), updatePreview);
+    syncInputs(document.getElementById('rateInput'), document.getElementById('rateRange'), updatePreview);
+    syncInputs(document.getElementById('tenureInput'), document.getElementById('tenureRange'), updatePreview);
 
     document.getElementById('addSipBtn').addEventListener('click', addSIP);
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     updatePreview();
-    renderSIPs();
-    updateDashboard();
-}
-
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
+    refresh();
 }
 
 async function save() {
@@ -184,219 +161,132 @@ async function save() {
     showToast('Saved');
 }
 
+function refresh() {
+    renderSIPs();
+    updateDashboard();
+}
+
 function initChart() {
-    const ctx = document.getElementById('portfolioChart').getContext('2d');
-
-    if (Chart.getChart("portfolioChart")) {
-        Chart.getChart("portfolioChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('portfolioChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
-        data: {
-            labels: ['Invested Amount', 'Est. Returns'],
-            datasets: [{
-                data: [0, 1], // Start empty
-                backgroundColor: ['#D1D5DB', '#F3F4F6'], // Grey placeholder
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
+        data: { labels: ['Invested Amount', 'Est. Returns'], datasets: [{ data: [0, 1], backgroundColor: ['#D1D5DB', '#F3F4F6'], borderWidth: 0, hoverOffset: 4 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             cutout: '70%',
             plugins: {
                 legend: { position: 'right', labels: { boxWidth: 12, font: { family: "'Inter', sans-serif", size: 10 } } },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrency(context.parsed);
-                        }
-                    }
-                }
-            }
-        }
+                tooltip: { callbacks: { label: (context) => ' ' + formatCurrency(context.parsed) } },
+            },
+        },
     });
 }
 
-function calculateSIP(p, r, n_years) {
-    let n_months = n_years * 12;
-    let i = (r / 100) / 12;
-
-    if (i === 0) return p * n_months;
-
-    let fv = p * ((Math.pow(1 + i, n_months) - 1) / i) * (1 + i);
-    return fv;
+function readForm() {
+    return {
+        investment: parseFloat(document.getElementById('investmentInput').value) || 0,
+        rate: parseFloat(document.getElementById('rateInput').value) || 0,
+        tenure: parseFloat(document.getElementById('tenureInput').value) || 0,
+    };
 }
 
 function updatePreview() {
-    const p = parseFloat(document.getElementById('investmentInput').value) || 0;
-    const r = parseFloat(document.getElementById('rateInput').value) || 0;
-    const n = parseFloat(document.getElementById('tenureInput').value) || 0;
-
-    const previewMaturity = document.getElementById('previewMaturity');
-
-    if (p > 0 && n > 0) {
-        const maturity = calculateSIP(p, r, n);
-        previewMaturity.innerText = formatCurrency(maturity);
-    } else {
-        previewMaturity.innerText = "₹0";
-    }
+    const f = readForm();
+    document.getElementById('previewMaturity').innerText = formatCurrency(sipFutureValue(f.investment, f.rate, f.tenure));
 }
 
 function addSIP() {
-    const goalNameInput = document.getElementById('goalName');
-    const investmentInput = document.getElementById('investmentInput');
-    const rateInput = document.getElementById('rateInput');
-    const tenureInput = document.getElementById('tenureInput');
+    const nameInput = document.getElementById('goalName');
+    const f = readForm();
+    if (!(f.investment > 0) || !(f.tenure > 0)) return showToast('Enter a monthly amount and tenure');
 
-    const name = goalNameInput.value.trim() || `Goal ${sips.length + 1}`;
-    const p = parseFloat(investmentInput.value);
-    const r = parseFloat(rateInput.value);
-    const n = parseFloat(tenureInput.value);
-
-    if (!p || !n) return;
-
-    const maturity = calculateSIP(p, r, n);
-    const totalInvested = p * (n * 12);
-    const gain = maturity - totalInvested;
-
-    const sip = {
-        id: Date.now(),
-        name,
-        investment: p,
-        rate: r,
-        tenure: n,
-        maturity,
-        totalInvested,
-        gain
-    };
-
-    sips.push(sip);
+    sips.push({ id: Date.now(), name: nameInput.value.trim() || `Goal ${sips.length + 1}`, ...f });
     save();
-
-    goalNameInput.value = "";
-    goalNameInput.focus();
-
-    renderSIPs();
-    updateDashboard();
+    nameInput.value = '';
+    nameInput.focus();
+    refresh();
 }
 
 function deleteSIP(id) {
     sips = sips.filter(s => s.id !== id);
     save();
-    renderSIPs();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure you want to clear all goals?')) {
-        sips = [];
-        save();
-        renderSIPs();
-        updateDashboard();
-    }
+    if (!confirm('Remove all SIP goals?')) return;
+    sips = [];
+    save();
+    refresh();
 }
 
 function renderSIPs() {
-    const sipListContainer = document.getElementById('sipListContainer');
+    const container = document.getElementById('sipListContainer');
     const emptyState = document.getElementById('emptyState');
-
-    sipListContainer.innerHTML = '';
     document.getElementById('sipCountBadge').innerText = sips.length;
 
+    container.innerHTML = '';
     if (sips.length === 0) {
-        sipListContainer.appendChild(emptyState);
+        container.appendChild(emptyState);
         emptyState.style.display = 'flex';
         return;
     }
 
     [...sips].reverse().forEach(sip => {
+        const s = sipSummary(sip);
         const div = document.createElement('div');
         div.className = 'sip-item bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4 relative group';
         div.innerHTML = `
             <div class="flex items-center gap-4 w-full sm:w-auto">
                 <div class="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-lg border border-emerald-100">
-                    <span class="sip-icon">${sip.name.charAt(0).toUpperCase()}</span>
+                    <span class="sip-icon">${escapeHtml(sip.name.charAt(0).toUpperCase())}</span>
                 </div>
                 <div>
-                    <h4 class="font-bold text-gray-800 sip-name">${sip.name}</h4>
+                    <h4 class="font-bold text-gray-800 sip-name">${escapeHtml(sip.name)}</h4>
                     <p class="text-xs text-gray-500">
                         <span class="font-medium text-emerald-700">${formatCurrency(sip.investment)}</span>/mo @ ${sip.rate}% for ${sip.tenure} yrs
                     </p>
                 </div>
             </div>
-            
             <div class="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
                 <div class="text-right">
                     <p class="text-xs text-gray-400 uppercase">Projected Value</p>
-                    <p class="font-bold text-emerald-600">${formatCurrencyCompact(sip.maturity)}</p>
+                    <p class="font-bold text-emerald-600">${formatCurrencyCompact(s.maturity)}</p>
                 </div>
                 <div class="text-right hidden sm:block">
                     <p class="text-xs text-gray-400 uppercase">Gain</p>
-                    <p class="font-semibold text-gray-700 text-xs">+${formatCurrencyCompact(sip.gain)}</p>
+                    <p class="font-semibold text-gray-700 text-xs">+${formatCurrencyCompact(s.gain)}</p>
                 </div>
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${sip.id}">
+                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" aria-label="Delete ${escapeHtml(sip.name)}">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                 </button>
             </div>
         `;
-
         div.querySelector('.delete-btn').addEventListener('click', () => deleteSIP(sip.id));
-        sipListContainer.appendChild(div);
+        container.appendChild(div);
     });
 }
 
 function updateDashboard() {
-    const totalInvested = sips.reduce((sum, sip) => sum + sip.totalInvested, 0);
-    const totalReturns = sips.reduce((sum, sip) => sum + sip.gain, 0);
-    const totalMaturity = totalInvested + totalReturns;
-    const totalMonthly = sips.reduce((sum, sip) => sum + sip.investment, 0);
+    const rows = sips.map(sipSummary);
+    const totalInvested = rows.reduce((s, r) => s + r.totalInvested, 0);
+    const totalReturns = rows.reduce((s, r) => s + r.gain, 0);
+    const totalMonthly = sips.reduce((s, r) => s + r.investment, 0);
 
-    // Update numbers
-    document.getElementById('totalMaturityValue').innerText = formatCurrency(totalMaturity);
+    document.getElementById('totalMaturityValue').innerText = formatCurrency(totalInvested + totalReturns);
     document.getElementById('totalMonthlyInvestment').innerText = formatCurrency(totalMonthly);
-
     document.getElementById('chartLabelInvested').innerText = formatCurrencyCompact(totalInvested);
     document.getElementById('chartLabelReturns').innerText = formatCurrencyCompact(totalReturns);
 
-    // Update Chart
-    if (myChart) {
-        if (sips.length === 0) {
-            myChart.data.datasets[0].data = [0, 1];
-            myChart.data.datasets[0].backgroundColor = ['#E5E7EB', '#E5E7EB'];
-        } else {
-            myChart.data.datasets[0].data = [totalInvested, totalReturns];
-            myChart.data.datasets[0].backgroundColor = ['#374151', '#10B981'];
-        }
-        myChart.update();
+    const ds = myChart.data.datasets[0];
+    if (sips.length === 0) {
+        ds.data = [0, 1];
+        ds.backgroundColor = ['#E5E7EB', '#E5E7EB'];
+    } else {
+        ds.data = [totalInvested, totalReturns];
+        ds.backgroundColor = ['#374151', '#10B981'];
     }
-}
-
-// Utils
-function setupSync(numInput, rngInput) {
-    numInput.addEventListener('input', () => {
-        rngInput.value = numInput.value;
-    });
-    rngInput.addEventListener('input', () => {
-        numInput.value = rngInput.value;
-    });
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.update();
 }

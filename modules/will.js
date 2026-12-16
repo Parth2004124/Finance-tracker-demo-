@@ -1,4 +1,5 @@
 import { StorageService } from '../services/storage.js';
+import { escapeHtml, showToast } from '../services/format.js';
 
 let bequests = [];
 
@@ -214,7 +215,7 @@ export function render(container) {
             </div>
             
             <div id="toast" class="fixed bottom-4 right-4 bg-gray-800 text-white px-4 py-2 rounded-lg shadow-lg transform translate-y-20 transition-transform duration-300 z-50">
-                Saved to cloud
+                Saved
             </div>
         </div>
     `;
@@ -222,8 +223,8 @@ export function render(container) {
 
 export async function init() {
     // 1. Restore
-    const savedData = await StorageService.load('will') || {};
-    bequests = savedData.bequests || [];
+    const savedData = await StorageService.load('will');
+    bequests = Array.isArray(savedData.bequests) ? savedData.bequests : [];
 
     const fullNameInput = document.getElementById('fullName');
     const addressInput = document.getElementById('address');
@@ -248,15 +249,6 @@ export async function init() {
     // Initial Render
     triggerInputs([fullNameInput, addressInput, executorNameInput, residuaryNameInput]);
     renderBequests();
-}
-
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
 }
 
 async function save() {
@@ -332,9 +324,9 @@ function renderBequests() {
         div.className = 'flex justify-between items-center bg-slate-100 p-2 rounded text-sm border border-slate-200';
         div.innerHTML = `
              <div>
-                <span class="font-semibold text-slate-700">${item.asset}</span>
+                <span class="font-semibold text-slate-700">${escapeHtml(item.asset)}</span>
                 <span class="text-slate-400 mx-1">→</span>
-                <span class="text-slate-600">${item.beneficiary}</span>
+                <span class="text-slate-600">${escapeHtml(item.beneficiary)}</span>
             </div>
             <button class="text-slate-400 hover:text-red-500 delete-btn">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
@@ -353,8 +345,8 @@ function renderBequests() {
 
     bequests.forEach(item => {
         const li = document.createElement('li');
-        const relText = item.relationship ? ` (${item.relationship})` : '';
-        li.innerHTML = `I give <span class="font-bold underline">${item.asset}</span> to <span class="font-bold underline">${item.beneficiary}</span>${relText}.`;
+        const relText = item.relationship ? ` (${escapeHtml(item.relationship)})` : '';
+        li.innerHTML = `I give <span class="font-bold underline">${escapeHtml(item.asset)}</span> to <span class="font-bold underline">${escapeHtml(item.beneficiary)}</span>${relText}.`;
         docList.appendChild(li);
     });
 }

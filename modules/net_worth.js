@@ -1,11 +1,13 @@
 import { StorageService } from '../services/storage.js';
+import { summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let entries = [];
+let derived = [];
 let currentType = 'Asset';
 let myChart = null;
 
-// Categories
-const assetCategories = ['Real Estate', 'Stocks/MF', 'Bank/Cash', 'Vehicle', 'Gold/Jewelry', 'Business', 'Other'];
+const assetCategories = ['Real Estate', 'Stocks/MF', 'Bank/Cash', 'Fixed Deposit', 'Vehicle', 'Gold/Jewelry', 'Business', 'Other'];
 const liabilityCategories = ['Home Loan', 'Car Loan', 'Personal Loan', 'Credit Card', 'Student Loan', 'Other'];
 
 export function render(container) {
@@ -149,25 +151,12 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore & Interconnect
-    const [nwData, invData, emiData] = await Promise.all([
-        StorageService.load('networth') || [],
-        StorageService.load('investments') || [],
-        StorageService.load('emi') || []
-    ]);
-    entries = nwData;
+    const state = await StorageService.loadAll(['networth', 'investments', 'emi']);
+    entries = state.networth;
+    derived = derivedRows(state);
 
-    // Auto-Sync External Data
-    syncExternalData(invData, emiData);
-
-    // 2. Chart
     initChart();
-
-    // 3. UI logic
-    const amountInput = document.getElementById('amountInput');
-    const amountRange = document.getElementById('amountRange');
-
-    setupSync(amountInput, amountRange);
+    syncInputs(document.getElementById('amountInput'), document.getElementById('amountRange'));
 
     document.getElementById('btnAsset').addEventListener('click', () => setEntryType('Asset'));
     document.getElementById('btnLiability').addEventListener('click', () => setEntryType('Liability'));
@@ -175,353 +164,172 @@ export async function init() {
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     populateCategories();
+    refresh();
+}
+
+/** Read-only rows computed from other pages; they are shown here but never saved. */
+function derivedRows(state) {
+    const s = summarize({ investments: state.investments, emi: state.emi });
+    const rows = [];
+    if (s.investmentsCurrent > 0) rows.push({ id: 'sys_inv', isSystem: true, type: 'Asset', name: 'Investment Portfolio', category: 'From Investments', amount: s.investmentsCurrent });
+    if (s.loansOutstanding > 0) rows.push({ id: 'sys_emi', isSystem: true, type: 'Liability', name: 'Outstanding Loans', category: 'From EMI Portfolio', amount: s.loansOutstanding });
+    return rows;
+}
+
+const allRows = () => [...entries, ...derived];
+
+async function save() {
+    await StorageService.save('networth', entries);
+    showToast('Saved');
+}
+
+function refresh() {
     renderLists();
     updateDashboard();
 }
 
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
-}
-
-async function save(silent = false) {
-    await StorageService.save('networth', entries);
-    if (!silent) showToast('Saved');
-}
-
 function initChart() {
-    const ctx = document.getElementById('balanceChart').getContext('2d');
-
-    if (Chart.getChart("balanceChart")) {
-        Chart.getChart("balanceChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('balanceChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'bar',
-        data: {
-            labels: ['Assets', 'Liabilities'],
-            datasets: [{
-                label: 'Value',
-                data: [0, 0],
-                backgroundColor: [
-                    '#14B8A6', // Teal 500
-                    '#EF4444'  // Red 500
-                ],
-                borderRadius: 6,
-                barThickness: 40
-            }]
-        },
+        data: { labels: ['Assets', 'Liabilities'], datasets: [{ label: 'Value', data: [0, 0], backgroundColor: ['#14B8A6', '#EF4444'], borderRadius: 6, barThickness: 40 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            indexAxis: 'y', // Horizontal bar
-            plugins: {
-                legend: { display: false },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrency(context.parsed.x);
-                        }
-                    }
-                }
-            },
+            indexAxis: 'y',
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: (context) => ' ' + formatCurrency(context.parsed.x) } } },
             scales: {
-                x: {
-                    grid: { display: false },
-                    ticks: { callback: (value) => formatCurrencyCompact(value), font: { size: 10 } }
-                },
-                y: {
-                    grid: { display: false },
-                    ticks: { font: { size: 11, weight: 'bold' } }
-                }
-            }
-        }
+                x: { beginAtZero: true, grid: { display: false }, ticks: { callback: (value) => formatCurrencyCompact(value), font: { size: 10 } } },
+                y: { grid: { display: false }, ticks: { font: { size: 11, weight: 'bold' } } },
+            },
+        },
     });
 }
 
 function setEntryType(type) {
     currentType = type;
-
     const btnAsset = document.getElementById('btnAsset');
     const btnLiability = document.getElementById('btnLiability');
     const submitBtn = document.getElementById('submitBtn');
-
+    const base = 'w-full mt-4 text-white px-6 py-3 rounded-xl font-medium text-sm shadow-md transition-all transform active:scale-95 flex justify-center items-center gap-2';
     if (type === 'Asset') {
-        btnAsset.className = "flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all shadow-sm bg-white text-teal-600";
-        btnLiability.className = "flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all text-gray-500 hover:text-red-500";
-        submitBtn.innerText = "Add Asset";
-        submitBtn.className = "w-full mt-4 bg-teal-600 hover:bg-teal-700 text-white px-6 py-3 rounded-xl font-medium text-sm shadow-md transition-all transform active:scale-95 flex justify-center items-center gap-2";
+        btnAsset.className = 'flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all shadow-sm bg-white text-teal-600';
+        btnLiability.className = 'flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all text-gray-500 hover:text-red-500';
+        submitBtn.innerText = 'Add Asset';
+        submitBtn.className = `${base} bg-teal-600 hover:bg-teal-700`;
     } else {
-        btnLiability.className = "flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all shadow-sm bg-white text-red-500";
-        btnAsset.className = "flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all text-gray-500 hover:text-teal-600";
-        submitBtn.innerText = "Add Liability";
-        submitBtn.className = "w-full mt-4 bg-red-500 hover:bg-red-600 text-white px-6 py-3 rounded-xl font-medium text-sm shadow-md transition-all transform active:scale-95 flex justify-center items-center gap-2";
+        btnLiability.className = 'flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all shadow-sm bg-white text-red-500';
+        btnAsset.className = 'flex-1 py-2 px-4 rounded-md text-sm font-bold transition-all text-gray-500 hover:text-teal-600';
+        submitBtn.innerText = 'Add Liability';
+        submitBtn.className = `${base} bg-red-500 hover:bg-red-600`;
     }
-
     populateCategories();
 }
 
 function populateCategories() {
-    const categoryInput = document.getElementById('categoryInput');
-    categoryInput.innerHTML = '';
-    const cats = currentType === 'Asset' ? assetCategories : liabilityCategories;
-    cats.forEach(cat => {
+    const select = document.getElementById('categoryInput');
+    select.innerHTML = '';
+    (currentType === 'Asset' ? assetCategories : liabilityCategories).forEach(cat => {
         const opt = document.createElement('option');
         opt.value = cat;
         opt.innerText = cat;
-        categoryInput.appendChild(opt);
+        select.appendChild(opt);
     });
 }
 
 function addEntry() {
-    const entryNameInput = document.getElementById('entryName');
-    const amountInput = document.getElementById('amountInput');
-    const categoryInput = document.getElementById('categoryInput');
+    const nameInput = document.getElementById('entryName');
+    const amount = parseFloat(document.getElementById('amountInput').value);
+    if (!(amount > 0)) return showToast('Enter an amount above zero');
 
-    const name = entryNameInput.value.trim() || `${currentType} ${entries.length + 1}`;
-    const amount = parseFloat(amountInput.value);
-    const category = categoryInput.value;
-
-    if (!amount) return;
-
-    const entry = {
+    entries.push({
         id: Date.now(),
         type: currentType,
-        name,
-        category,
-        amount
-    };
-
-    entries.push(entry);
+        name: nameInput.value.trim() || `${currentType} ${entries.length + 1}`,
+        category: document.getElementById('categoryInput').value,
+        amount,
+    });
     save();
-
-    // Reset
-    entryNameInput.value = "";
-    entryNameInput.focus();
-
-    renderLists();
-    updateDashboard();
+    nameInput.value = '';
+    nameInput.focus();
+    refresh();
 }
 
 function deleteEntry(id) {
     entries = entries.filter(e => e.id !== id);
     save();
-    renderLists();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure you want to reset all Net worth data?')) {
-        entries = [];
-        save();
-        renderLists();
-        updateDashboard();
+    if (!confirm('Remove all manually added assets and liabilities? Investments and loans stay on their own pages.')) return;
+    entries = [];
+    save();
+    refresh();
+}
+
+function rowHtml(item, tone) {
+    const amountClass = tone === 'asset' ? 'text-teal-600' : 'text-red-500';
+    if (item.isSystem) {
+        const nameClass = tone === 'asset' ? 'text-teal-800' : 'text-red-800';
+        const subClass = tone === 'asset' ? 'text-teal-500' : 'text-red-400';
+        return `
+            <div class="flex flex-col">
+                <span class="font-bold ${nameClass} text-sm">${escapeHtml(item.name)}</span>
+                <span class="text-[10px] ${subClass} uppercase font-semibold">Synced · ${escapeHtml(item.category)}</span>
+            </div>
+            <span class="font-bold text-sm ${amountClass}">${formatCurrency(item.amount)}</span>`;
     }
+    return `
+        <div class="flex flex-col">
+            <span class="font-bold text-gray-700 text-sm">${escapeHtml(item.name)}</span>
+            <span class="text-[10px] text-gray-400 uppercase font-semibold">${escapeHtml(item.category)}</span>
+        </div>
+        <div class="flex items-center gap-3">
+            <span class="font-bold text-sm ${amountClass}">${formatCurrency(item.amount)}</span>
+            <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors" aria-label="Delete ${escapeHtml(item.name)}">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+            </button>
+        </div>`;
 }
 
 function renderLists() {
-    const assetList = document.getElementById('assetList');
-    const liabilityList = document.getElementById('liabilityList');
-    const emptyAsset = document.getElementById('emptyAsset');
-    const emptyLiability = document.getElementById('emptyLiability');
+    const rows = allRows();
+    const groups = [
+        { type: 'Asset', list: document.getElementById('assetList'), empty: document.getElementById('emptyAsset'), count: 'assetCount', tone: 'asset' },
+        { type: 'Liability', list: document.getElementById('liabilityList'), empty: document.getElementById('emptyLiability'), count: 'liabilityCount', tone: 'liability' },
+    ];
+    document.getElementById('totalItemsBadge').innerText = rows.length;
 
-    assetList.innerHTML = '';
-    assetList.appendChild(emptyAsset);
-    liabilityList.innerHTML = '';
-    liabilityList.appendChild(emptyLiability);
-
-    const assets = entries.filter(e => e.type === 'Asset');
-    const liabilities = entries.filter(e => e.type === 'Liability');
-
-    document.getElementById('totalItemsBadge').innerText = entries.length;
-    document.getElementById('assetCount').innerText = assets.length;
-    document.getElementById('liabilityCount').innerText = liabilities.length;
-
-    if (assets.length > 0) emptyAsset.style.display = 'none';
-    else emptyAsset.style.display = 'flex';
-
-    if (liabilities.length > 0) emptyLiability.style.display = 'none';
-    else emptyLiability.style.display = 'flex';
-
-    assets.reverse().forEach(item => {
-        const div = document.createElement('div');
-        div.className = 'list-item bg-white p-3 rounded-xl border border-gray-100 shadow-sm flex justify-between items-center gap-3 group';
-        if (item.isSystem) {
-            div.innerHTML = `
-                <div class="flex flex-col">
-                    <span class="font-bold text-teal-800 text-sm flex items-center gap-1">
-                        ${item.name} 
-                        <svg class="w-3 h-3 text-teal-400" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
-                    </span>
-                    <span class="text-[10px] text-teal-500 uppercase font-semibold">Synced Automatically</span>
-                </div>
-                <div class="flex items-center gap-3">
-                    <span class="font-bold text-sm text-teal-600">${formatCurrency(item.amount)}</span>
-                </div>
-            `;
-        } else {
-            div.innerHTML = `
-            <div class="flex flex-col">
-                <span class="font-bold text-gray-700 text-sm">${item.name}</span>
-                <span class="text-[10px] text-gray-400 uppercase font-semibold">${item.category}</span>
-            </div>
-            <div class="flex items-center gap-3">
-                <span class="font-bold text-sm text-teal-600">${formatCurrency(item.amount)}</span>
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                </button>
-            </div>
-            `;
-            div.querySelector('.delete-btn').addEventListener('click', () => deleteEntry(item.id));
-        }
-        assetList.appendChild(div);
-    });
-
-    liabilities.reverse().forEach(item => {
-        const div = document.createElement('div');
-        div.className = 'list-item bg-white p-3 rounded-xl border border-gray-100 shadow-sm flex justify-between items-center gap-3 group';
-        if (item.isSystem) {
-            div.innerHTML = `
-                <div class="flex flex-col">
-                    <span class="font-bold text-red-800 text-sm flex items-center gap-1">
-                        ${item.name}
-                        <svg class="w-3 h-3 text-red-400" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
-                    </span>
-                    <span class="text-[10px] text-red-400 uppercase font-semibold">Synced Automatically</span>
-                </div>
-                <div class="flex items-center gap-3">
-                    <span class="font-bold text-sm text-red-500">${formatCurrency(item.amount)}</span>
-                </div>
-            `;
-        } else {
-            div.innerHTML = `
-            <div class="flex flex-col">
-                <span class="font-bold text-gray-700 text-sm">${item.name}</span>
-                <span class="text-[10px] text-gray-400 uppercase font-semibold">${item.category}</span>
-            </div>
-            <div class="flex items-center gap-3">
-                <span class="font-bold text-sm text-red-500">${formatCurrency(item.amount)}</span>
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                </button>
-            </div>
-            `;
-            div.querySelector('.delete-btn').addEventListener('click', () => deleteEntry(item.id));
-        }
-        liabilityList.appendChild(div);
-    });
+    for (const g of groups) {
+        const items = rows.filter(r => r.type === g.type);
+        g.list.innerHTML = '';
+        g.list.appendChild(g.empty);
+        g.empty.style.display = items.length ? 'none' : 'flex';
+        document.getElementById(g.count).innerText = items.length;
+        [...items].reverse().forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'list-item bg-white p-3 rounded-xl border border-gray-100 shadow-sm flex justify-between items-center gap-3 group';
+            div.innerHTML = rowHtml(item, g.tone);
+            div.querySelector('.delete-btn')?.addEventListener('click', () => deleteEntry(item.id));
+            g.list.appendChild(div);
+        });
+    }
 }
 
 function updateDashboard() {
-    const totalAssets = entries.filter(e => e.type === 'Asset').reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-    const totalLiabilities = entries.filter(e => e.type === 'Liability').reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const rows = allRows();
+    const totalAssets = rows.filter(e => e.type === 'Asset').reduce((s, e) => s + e.amount, 0);
+    const totalLiabilities = rows.filter(e => e.type === 'Liability').reduce((s, e) => s + e.amount, 0);
     const netWorth = totalAssets - totalLiabilities;
 
     document.getElementById('totalAssetsDisplay').innerText = formatCurrencyCompact(totalAssets);
     document.getElementById('totalLiabilitiesDisplay').innerText = formatCurrencyCompact(totalLiabilities);
-
     const nwDisplay = document.getElementById('netWorthDisplay');
     nwDisplay.innerText = formatCurrency(netWorth);
-    if (netWorth >= 0) nwDisplay.className = "text-4xl font-bold text-teal-700";
-    else nwDisplay.className = "text-4xl font-bold text-red-600";
+    nwDisplay.className = `text-4xl font-bold ${netWorth >= 0 ? 'text-teal-700' : 'text-red-600'}`;
 
-    // Update Chart
-    if (myChart) {
-        myChart.data.datasets[0].data = [totalAssets, totalLiabilities];
-        myChart.update();
-    }
-}
-
-function syncExternalData(invData, emiData) {
-    let modified = false;
-
-    // 1. Sync Investments (Assets)
-    const totalInv = (invData || []).reduce((sum, item) => sum + (Number(item.current) || Number(item.amount) || 0), 0);
-    const invIdx = entries.findIndex(e => e.isSystem && e.name === 'Investment Portfolio');
-
-    if (totalInv > 0) {
-        if (invIdx >= 0) {
-            if (entries[invIdx].amount !== totalInv) {
-                entries[invIdx].amount = totalInv;
-                modified = true;
-            }
-        } else {
-            entries.push({
-                id: 'sys_inv',
-                isSystem: true,
-                type: 'Asset',
-                name: 'Investment Portfolio',
-                category: 'Stocks/MF',
-                amount: totalInv
-            });
-            modified = true;
-        }
-    } else {
-        // Remove if exists and is now 0
-        if (invIdx >= 0) {
-            entries.splice(invIdx, 1);
-            modified = true;
-        }
-    }
-
-    // 2. Sync Loans (Liabilities)
-    const totalLoans = (emiData || []).reduce((sum, item) => sum + (Number(item.principal) || 0), 0);
-    // Note: Re-find index because splice above might have shifted it (rare but possible if index order matters)
-    // Actually safe to just findIndex again.
-    const loanIdx = entries.findIndex(e => e.isSystem && e.name === 'Total Outstanding Loans');
-
-    if (totalLoans > 0) {
-        if (loanIdx >= 0) {
-            if (entries[loanIdx].amount !== totalLoans) {
-                entries[loanIdx].amount = totalLoans;
-                modified = true;
-            }
-        } else {
-            entries.push({
-                id: 'sys_emi',
-                isSystem: true,
-                type: 'Liability',
-                name: 'Total Outstanding Loans',
-                category: 'Personal Loan',
-                amount: totalLoans
-            });
-            modified = true;
-        }
-    } else {
-        // Remove if exists and is now 0 (Loan Deleted)
-        if (loanIdx >= 0) {
-            entries.splice(loanIdx, 1);
-            modified = true;
-        }
-    }
-
-    if (modified) save(true); // Save silently
-}
-
-// Utils
-
-function setupSync(numInput, rngInput) {
-    numInput.addEventListener('input', () => rngInput.value = numInput.value);
-    rngInput.addEventListener('input', () => numInput.value = rngInput.value);
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.data.datasets[0].data = [totalAssets, totalLiabilities];
+    myChart.update();
 }

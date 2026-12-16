@@ -1,21 +1,16 @@
 import { StorageService } from '../services/storage.js';
+import { toAnnual, daysUntil, summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let policies = [];
-let annualIncome = 0; // Cached
+let annualIncome = 0;
 let myChart = null;
 
-// Colors & Icons
-const typeColors = {
-    'Life': '#4F46E5',      // Indigo 600
-    'Health': '#10B981',    // Emerald 500
-    'Vehicle': '#F59E0B',   // Amber 500
-    'Home': '#EC4899',      // Pink 500
-    'Other': '#6B7280'      // Gray 500
-};
+const typeColors = { 'Life': '#4F46E5', 'Health': '#10B981', 'Vehicle': '#F59E0B', 'Home': '#EC4899', 'Other': '#6B7280' };
+const typeIcons = { 'Life': '❤️', 'Health': '🏥', 'Vehicle': '🚗', 'Home': '🏠', 'Other': '📄' };
 
-const typeIcons = {
-    'Life': '❤️', 'Health': '🏥', 'Vehicle': '🚗', 'Home': '🏠', 'Other': '📄'
-};
+/** Rule of thumb used for the coverage hint: life cover of about 15 times annual income. */
+const LIFE_COVER_MULTIPLE = 15;
 
 export function render(container) {
     container.innerHTML = `
@@ -164,46 +159,21 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore & Interconnect
-    const [insData, incData] = await Promise.all([
-        StorageService.load('insurance') || [],
-        StorageService.load('income') || []
-    ]);
-    policies = insData;
-    annualIncome = incData.reduce((sum, item) => sum + item.amount, 0) * 12;
+    const state = await StorageService.loadAll(['insurance', 'income']);
+    policies = state.insurance;
+    annualIncome = summarize(state).monthlyIncome * 12;
 
-    // 2. Chart
     initChart();
+    syncInputs(document.getElementById('premiumInput'), document.getElementById('premiumRange'));
+    syncInputs(document.getElementById('coverInput'), document.getElementById('coverRange'));
 
-    // 3. UI
-    const premiumInput = document.getElementById('premiumInput');
-    const premiumRange = document.getElementById('premiumRange');
-    const coverInput = document.getElementById('coverInput');
-    const coverRange = document.getElementById('coverRange');
-    const dateInput = document.getElementById('dateInput');
-
-    setupSync(premiumInput, premiumRange);
-    setupSync(coverInput, coverRange);
-
-    // Default One Year from now
-    const today = new Date();
-    today.setFullYear(today.getFullYear() + 1);
-    dateInput.valueAsDate = today;
+    const nextYear = new Date();
+    nextYear.setFullYear(nextYear.getFullYear() + 1);
+    document.getElementById('dateInput').valueAsDate = nextYear;
 
     document.getElementById('addPolicyBtn').addEventListener('click', addPolicy);
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
-
-    renderList();
-    updateDashboard();
-}
-
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
+    refresh();
 }
 
 async function save() {
@@ -211,252 +181,142 @@ async function save() {
     showToast('Saved');
 }
 
+function refresh() {
+    renderList();
+    updateDashboard();
+}
+
 function initChart() {
-    const ctx = document.getElementById('insuranceChart').getContext('2d');
-
-    if (Chart.getChart("insuranceChart")) {
-        Chart.getChart("insuranceChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('insuranceChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
-        data: {
-            labels: [],
-            datasets: [{
-                data: [],
-                backgroundColor: [],
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
+        data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderWidth: 0, hoverOffset: 4 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             cutout: '70%',
             plugins: {
                 legend: { position: 'right', labels: { boxWidth: 12, font: { family: "'Inter', sans-serif", size: 10 } } },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrency(context.parsed);
-                        }
-                    }
-                }
-            }
-        }
+                tooltip: { callbacks: { label: (context) => ' ' + formatCurrency(context.parsed) } },
+            },
+        },
     });
 }
 
 function addPolicy() {
-    const policyNameInput = document.getElementById('policyName');
-    const premiumInput = document.getElementById('premiumInput');
-    const coverInput = document.getElementById('coverInput');
-    const typeInput = document.getElementById('typeInput');
-    const dateInput = document.getElementById('dateInput');
-    const freqInput = document.getElementById('freqInput');
+    const nameInput = document.getElementById('policyName');
+    const premium = parseFloat(document.getElementById('premiumInput').value);
+    const cover = parseFloat(document.getElementById('coverInput').value);
+    if (!(premium > 0) || !(cover > 0)) return showToast('Enter a premium and cover amount');
 
-    const name = policyNameInput.value.trim() || `Policy ${policies.length + 1}`;
-    const premium = parseFloat(premiumInput.value);
-    const cover = parseFloat(coverInput.value);
-    const type = typeInput.value;
-    const dateVal = dateInput.value;
-    const frequency = freqInput.value;
-
-    if (!premium || !cover) return;
-
-    // Calculate Annual Premium Equivalent
-    let annualPremium = premium;
-    if (frequency === 'Half-Yearly') annualPremium = premium * 2;
-    else if (frequency === 'Quarterly') annualPremium = premium * 4;
-    else if (frequency === 'Monthly') annualPremium = premium * 12;
-
-    const policy = {
+    policies.push({
         id: Date.now(),
-        name,
-        type,
+        name: nameInput.value.trim() || `Policy ${policies.length + 1}`,
+        type: document.getElementById('typeInput').value,
         premium,
         cover,
-        frequency,
-        annualPremium,
-        renewalDate: dateVal,
-        daysLeft: calculateDaysLeft(dateVal)
-    };
-
-    policies.push(policy);
+        frequency: document.getElementById('freqInput').value,
+        renewalDate: document.getElementById('dateInput').value,
+    });
     save();
-
-    policyNameInput.value = "";
-    policyNameInput.focus();
-
-    renderList();
-    updateDashboard();
-}
-
-function calculateDaysLeft(targetDateStr) {
-    if (!targetDateStr) return 0;
-    const target = new Date(targetDateStr);
-    const today = new Date();
-    // Reset time part
-    today.setHours(0, 0, 0, 0);
-    target.setHours(0, 0, 0, 0);
-
-    const diffTime = target - today;
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays;
+    nameInput.value = '';
+    nameInput.focus();
+    refresh();
 }
 
 function deleteItem(id) {
     policies = policies.filter(p => p.id !== id);
     save();
-    renderList();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure?')) {
-        policies = [];
-        save();
-        renderList();
-        updateDashboard();
-    }
+    if (!confirm('Remove all policies?')) return;
+    policies = [];
+    save();
+    refresh();
+}
+
+function renewalLabel(days) {
+    if (days === null) return { text: 'No renewal date', cls: 'text-gray-400' };
+    if (days < 0) return { text: `Overdue by ${Math.abs(days)} days`, cls: 'text-red-500 font-bold' };
+    if (days === 0) return { text: 'Due today', cls: 'text-red-600 font-bold' };
+    return { text: `Due in ${days} days`, cls: days < 30 ? 'text-amber-500 font-bold' : 'text-gray-400' };
 }
 
 function renderList() {
     const listContainer = document.getElementById('listContainer');
     const emptyState = document.getElementById('emptyState');
-    const badge = document.getElementById('policyCountBadge');
+    document.getElementById('policyCountBadge').innerText = policies.length;
 
     listContainer.innerHTML = '';
-    badge.innerText = policies.length;
-
     if (policies.length === 0) {
         listContainer.appendChild(emptyState);
         emptyState.style.display = 'flex';
         return;
     }
 
-    // Sort by Days Left (Renewals coming soon first)
-    // Recalculate daysLeft just in case
-    policies.forEach(p => p.daysLeft = calculateDaysLeft(p.renewalDate));
-    const sortedPolicies = [...policies].sort((a, b) => a.daysLeft - b.daysLeft);
+    // Soonest renewal first; days are computed fresh on every render.
+    const rows = policies.map(p => ({ ...p, daysLeft: daysUntil(p.renewalDate) }))
+        .sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity));
 
-    sortedPolicies.forEach(item => {
+    rows.forEach(item => {
+        const r = renewalLabel(item.daysLeft);
         const div = document.createElement('div');
         div.className = 'policy-item bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4 relative group';
-
-        let renewalText = `Due in ${item.daysLeft} days`;
-        let renewalClass = 'text-gray-400';
-
-        if (item.daysLeft < 0) {
-            renewalText = `Overdue by ${Math.abs(item.daysLeft)} days`;
-            renewalClass = 'text-red-500 font-bold';
-        } else if (item.daysLeft === 0) {
-            renewalText = `Due Today`;
-            renewalClass = 'text-red-600 font-bold';
-        } else if (item.daysLeft < 30) {
-            renewalClass = 'text-amber-500 font-bold';
-        }
-
         div.innerHTML = `
             <div class="flex items-center gap-4 w-full sm:w-auto">
                 <div class="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-lg border border-indigo-100">
                     <span class="text-sm">${typeIcons[item.type] || '📄'}</span>
                 </div>
                 <div>
-                    <h4 class="font-bold text-gray-800">${item.name}</h4>
+                    <h4 class="font-bold text-gray-800">${escapeHtml(item.name)}</h4>
                     <div class="flex gap-2 text-[10px] font-bold uppercase tracking-wide mt-1">
-                        <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${item.type}</span>
-                        <span class="inline-block px-2 py-0.5 rounded bg-indigo-50 text-indigo-500">${item.frequency}</span>
+                        <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${escapeHtml(item.type)}</span>
+                        <span class="inline-block px-2 py-0.5 rounded bg-indigo-50 text-indigo-500">${escapeHtml(item.frequency)}</span>
+                        <span class="inline-block px-2 py-0.5 rounded bg-gray-50 text-gray-500">Cover ${formatCurrencyCompact(item.cover)}</span>
                     </div>
                 </div>
             </div>
-            
             <div class="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">
                 <div class="text-right">
-                    <p class="text-xs uppercase ${renewalClass}">${renewalText}</p>
+                    <p class="text-xs uppercase ${r.cls}">${r.text}</p>
                     <p class="font-bold text-indigo-600">${formatCurrency(item.premium)}</p>
                 </div>
-                
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
+                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" aria-label="Delete ${escapeHtml(item.name)}">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                 </button>
             </div>
         `;
-
         div.querySelector('.delete-btn').addEventListener('click', () => deleteItem(item.id));
         listContainer.appendChild(div);
     });
 }
 
 function updateDashboard() {
-    const totalAnnualPremium = policies.reduce((sum, item) => sum + item.annualPremium, 0);
-    const totalCover = policies.reduce((sum, item) => sum + item.cover, 0);
+    const totalAnnualPremium = policies.reduce((s, p) => s + toAnnual(p.premium, p.frequency), 0);
+    const totalCover = policies.reduce((s, p) => s + p.cover, 0);
+    const lifeCover = policies.filter(p => p.type === 'Life').reduce((s, p) => s + p.cover, 0);
 
     document.getElementById('totalPremiumDisplay').innerText = formatCurrency(totalAnnualPremium);
     document.getElementById('totalCoverDisplay').innerText = formatCurrencyCompact(totalCover);
 
-    // Dynamic Coverage Gap
-    if (annualIncome > 0) {
-        const idealCover = annualIncome * 15; // 15x Rule
-        const percent = ((totalCover / idealCover) * 100).toFixed(0);
-
-        const subtext = document.querySelector('.text-indigo-200.text-xs:last-of-type'); // Targeted
-        // Actually the second one is "Total Coverage" label. Let's find the 'text-xl' p tag's parent or sibling.
-        // Easier to just update the text-indigo-200 below "Total Coverage" if it existed.
-        // Let's modify the HTML slightly via JS to append this info.
-
-        const coverLabel = document.querySelectorAll('.text-indigo-200.text-xs.font-bold')[1];
-        if (coverLabel) {
-            const color = percent >= 100 ? 'text-green-300' : 'text-red-300';
-            coverLabel.innerHTML = `Total Coverage <span class="${color}">(${percent}% of Ideal)</span>`;
+    const coverLabel = document.querySelectorAll('.text-indigo-200.text-xs.font-bold')[1];
+    if (coverLabel) {
+        if (annualIncome > 0) {
+            const percent = (lifeCover / (annualIncome * LIFE_COVER_MULTIPLE)) * 100;
+            coverLabel.innerHTML = `Total Coverage <span class="${percent >= 100 ? 'text-green-300' : 'text-red-300'}">(life cover ${percent.toFixed(0)}% of ${LIFE_COVER_MULTIPLE}× income)</span>`;
+        } else {
+            coverLabel.innerText = 'Total Coverage';
         }
     }
 
     const typeTotals = {};
-    policies.forEach(item => {
-        typeTotals[item.type] = (typeTotals[item.type] || 0) + item.annualPremium;
-    });
-
+    policies.forEach(p => { typeTotals[p.type] = (typeTotals[p.type] || 0) + toAnnual(p.premium, p.frequency); });
     const labels = Object.keys(typeTotals);
-    const data = Object.values(typeTotals);
-    const bgColors = labels.map(t => typeColors[t] || '#ccc');
-
-    if (myChart) {
-        if (policies.length === 0) {
-            myChart.data.labels = [];
-            myChart.data.datasets[0].data = [];
-        } else {
-            myChart.data.labels = labels;
-            myChart.data.datasets[0].data = data;
-            myChart.data.datasets[0].backgroundColor = bgColors;
-        }
-        myChart.update();
-    }
-}
-
-// Utils
-function setupSync(numInput, rngInput) {
-    numInput.addEventListener('input', () => {
-        rngInput.value = numInput.value;
-    });
-    rngInput.addEventListener('input', () => {
-        numInput.value = rngInput.value;
-    });
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.data.labels = labels;
+    myChart.data.datasets[0].data = Object.values(typeTotals);
+    myChart.data.datasets[0].backgroundColor = labels.map(t => typeColors[t] || '#ccc');
+    myChart.update();
 }

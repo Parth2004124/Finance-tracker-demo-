@@ -40,37 +40,34 @@ const icons = {
 
 // --- Initialization ---
 
+let navToken = 0; // increments on every navigation so a slow, stale module load can't overwrite a newer page
+
+function routeFromHash() {
+    const hash = window.location.hash.replace('#', '');
+    return routes.find(r => r.id === hash) || routes.find(r => r.id === 'dashboard');
+}
+
 function init() {
     renderNav();
     setupMobileMenu();
     Chatbot.init();
-
-    // Load first route or restore from hash
-    const hash = window.location.hash.replace('#', '');
-    const initialRoute = routes.find(r => r.id === hash) || routes[0];
-    loadRoute(initialRoute);
+    // The URL hash is the single source of truth: nav links, in-page links and back/forward all route through here.
+    window.addEventListener('hashchange', () => loadRoute(routeFromHash()));
+    loadRoute(routeFromHash());
 }
 
 function renderNav() {
     const createNavItem = (route, isMobile = false) => {
-        const btn = document.createElement('a');
-        btn.href = `#${route.id}`;
-        btn.className = `flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group nav-item`;
-        btn.dataset.id = route.id;
-
-        btn.innerHTML = `
+        const link = document.createElement('a');
+        link.href = `#${route.id}`;
+        link.className = 'flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group nav-item';
+        link.dataset.id = route.id;
+        link.innerHTML = `
             <svg class="w-5 h-5 text-gray-400 group-hover:text-indigo-600 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">${icons[route.icon] || icons['home']}</svg>
             <span class="font-medium text-gray-600 group-hover:text-gray-900">${route.title}</span>
         `;
-
-        btn.addEventListener('click', (e) => {
-            // e.preventDefault(); // Let hash change
-            loadRoute(route);
-            if (isMobile) closeMobileMenu();
-            updateActiveNav(route.id);
-        });
-
-        return btn;
+        if (isMobile) link.addEventListener('click', closeMobileMenu);
+        return link;
     };
 
     routes.forEach(route => {
@@ -81,62 +78,39 @@ function renderNav() {
 
 function updateActiveNav(id) {
     document.querySelectorAll('.nav-item').forEach(el => {
-        if (el.dataset.id === id) {
-            el.classList.add('bg-indigo-50');
-            el.querySelector('span').classList.remove('text-gray-600');
-            el.querySelector('span').classList.add('text-indigo-700');
-            el.querySelector('svg').classList.remove('text-gray-400');
-            el.querySelector('svg').classList.add('text-indigo-600');
-        } else {
-            el.classList.remove('bg-indigo-50');
-            el.querySelector('span').classList.add('text-gray-600');
-            el.querySelector('span').classList.remove('text-indigo-700');
-            el.querySelector('svg').classList.add('text-gray-400');
-            el.querySelector('svg').classList.remove('text-indigo-600');
-        }
+        const active = el.dataset.id === id;
+        el.classList.toggle('bg-indigo-50', active);
+        el.querySelector('span').classList.toggle('text-indigo-700', active);
+        el.querySelector('span').classList.toggle('text-gray-600', !active);
+        el.querySelector('svg').classList.toggle('text-indigo-600', active);
+        el.querySelector('svg').classList.toggle('text-gray-400', !active);
     });
 }
 
 async function loadRoute(route) {
-    // Show Loading
+    const token = ++navToken;
+    updateActiveNav(route.id);
+    document.title = `${route.title} · Financial Suite`;
     appContent.style.opacity = '0.5';
 
     try {
-        // Dynamic Import
-        let module;
-        try {
-            module = await import(route.file);
-        } catch (e) {
-            console.warn(`Module ${route.id} not found yet.`);
-            appContent.innerHTML = `
-                <div class="flex flex-col items-center justify-center h-full text-gray-400">
-                    <svg class="w-16 h-16 mb-4 opacity-20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
-                    <h2 class="text-xl font-bold text-gray-500">Coming Soon</h2>
-                    <p>The ${route.title} module is under construction.</p>
-                </div>
-            `;
-            appContent.style.opacity = '1';
-            updateActiveNav(route.id);
-            return;
-        }
+        const module = await import(route.file);
+        if (token !== navToken) return; // user already moved on
 
-        // Render
-        appContent.innerHTML = ''; // Clear
+        appContent.innerHTML = '';
         module.render(appContent);
-
-        // Initialize logic
-        if (module.init) {
-            await module.init();
-        }
-
-        // Update Nav State
-        updateActiveNav(route.id);
-
+        if (module.init) await module.init();
+        currentModule = module;
     } catch (error) {
-        console.error('Error loading module:', error);
-        appContent.innerHTML = `<div class="p-4 text-red-500">Error loading module: ${error.message}</div>`;
+        if (token !== navToken) return;
+        console.error(`Error loading ${route.id}:`, error);
+        appContent.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'p-4 text-red-600';
+        box.innerText = `Could not load ${route.title}: ${error.message}`;
+        appContent.appendChild(box);
     } finally {
-        appContent.style.opacity = '1';
+        if (token === navToken) appContent.style.opacity = '1';
     }
 }
 
