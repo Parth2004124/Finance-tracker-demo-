@@ -1,8 +1,8 @@
 import { StorageService } from '../services/storage.js';
+import { retirementPlan, summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, showToast, syncInputs } from '../services/format.js';
 
 let myChart = null;
-let savedData = {};
-let activeSIP = 0;
 
 export function render(container) {
     container.innerHTML = `
@@ -96,7 +96,15 @@ export function render(container) {
                                     </div>
                                     <input type="range" id="returnRange" min="5" max="20" step="0.5" value="12" class="w-full h-1 bg-gray-200 rounded-lg appearance-none cursor-pointer">
                                 </div>
+                                <div class="col-span-2">
+                                    <div class="flex justify-between items-end mb-1">
+                                        <label class="text-[10px] font-bold text-gray-400 uppercase">Return After Retirement</label>
+                                        <span class="text-xs font-bold text-gray-700" id="postReturnDisplay">7%</span>
+                                    </div>
+                                    <input type="range" id="postReturnRange" min="3" max="12" step="0.5" value="7" class="w-full h-1 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                                </div>
                             </div>
+                            <p id="planError" class="hidden text-xs font-semibold text-red-600"></p>
                             
                             <!-- Save Button (Manual Trigger for cloud sync) -->
                             <button id="savePlannerBtn" class="w-full mt-4 border border-amber-200 text-amber-600 hover:bg-amber-50 px-4 py-2 rounded-xl text-sm font-semibold transition-all">
@@ -125,7 +133,7 @@ export function render(container) {
                                 <div class="bg-white/10 backdrop-blur-sm p-4 rounded-xl border border-white/20 w-full md:w-auto">
                                     <p class="text-amber-100 text-[10px] font-bold uppercase tracking-wider mb-1">Monthly SIP Required</p>
                                     <h3 class="text-2xl font-bold text-white" id="sipDisplay">₹0</h3>
-                                    <p class="text-[10px] text-amber-100">To bridge the gap</p>
+                                    <p class="text-[10px] text-amber-100" id="sipNote">To bridge the gap</p>
                                 </div>
                             </div>
                         </div>
@@ -169,293 +177,124 @@ export function render(container) {
     `;
 }
 
+const $ = (id) => document.getElementById(id);
+
 export async function init() {
-    // 1. Restore & Interconnect
-    const [retData, invData, expData, profData, sipData] = await Promise.all([
-        StorageService.load('retirement') || {},
-        StorageService.load('investments') || [],
-        StorageService.load('expenses') || [],
-        StorageService.load('profile') || [],
-        StorageService.load('sip') || []
-    ]);
+    const state = await StorageService.loadAll(['retirement', 'investments', 'expenses', 'profile']);
+    const saved = state.retirement;
+    const profile = state.profile;
+    const summary = summarize(state);
 
-    // Handle Array (Cloud/New) vs Object (Local/Legacy)
-    savedData = Array.isArray(retData) ? (retData[0] || {}) : retData;
-    const profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
-    const activeSIP = sipData.reduce((sum, s) => sum + s.investment, 0);
-
-    // Auto-calculate defaults from other modules
-    const realSavings = invData.reduce((sum, item) => sum + item.current, 0);
-    const realMonthlyExpense = expData.reduce((sum, item) => sum + item.monthlyVal, 0);
-
-    // 2. Chart
     initChart();
 
-    // 3. UI
-    const currentAgeInput = document.getElementById('currentAgeInput');
-    const retirementAgeInput = document.getElementById('retirementAgeInput');
-    const lifeExpectancyRange = document.getElementById('lifeExpectancyRange');
-    const expenseInput = document.getElementById('expenseInput');
-    const expenseRange = document.getElementById('expenseRange');
-    const savingsInput = document.getElementById('savingsInput');
-    const savingsRange = document.getElementById('savingsRange');
-    const inflationRange = document.getElementById('inflationRange');
-    const returnRange = document.getElementById('returnRange');
+    const pick = (...vals) => vals.find(v => v !== undefined && v !== null && v !== '' && v !== 0);
+    $('currentAgeInput').value = pick(saved.currentAge, profile.age, 30);
+    $('retirementAgeInput').value = pick(saved.retirementAge, profile.retirementAge, 60);
+    $('lifeExpectancyRange').value = pick(saved.lifeExpectancy, profile.lifeExpectancy, 85);
 
-    // Populate data if exists
-    if (savedData.currentAge) currentAgeInput.value = savedData.currentAge;
-    else if (profile.age) currentAgeInput.value = profile.age;
+    // Saved plan first, then the user's real numbers from other pages, then a neutral starting value.
+    const expense = pick(saved.expense, summary.monthlyExpenses, 50000);
+    const savings = pick(saved.savings, summary.investmentsCurrent, 500000);
+    $('expenseInput').value = $('expenseRange').value = Math.round(expense);
+    $('savingsInput').value = $('savingsRange').value = Math.round(savings);
+    if (saved.inflation) $('inflationRange').value = saved.inflation;
+    if (saved.returnRate) $('returnRange').value = saved.returnRate;
+    if (saved.postReturnRate) $('postReturnRange').value = saved.postReturnRate;
 
-    if (savedData.retirementAge) retirementAgeInput.value = savedData.retirementAge;
-    else if (profile.retirementAge) retirementAgeInput.value = profile.retirementAge;
-
-    if (savedData.lifeExpectancy) lifeExpectancyRange.value = savedData.lifeExpectancy;
-    else if (profile.lifeExpectancy) lifeExpectancyRange.value = profile.lifeExpectancy;
-
-    // Smart Defaults (Prioritize saved data, else use real data, else default)
-    const defExpense = savedData.expense || (realMonthlyExpense > 0 ? realMonthlyExpense : 50000);
-    const defSavings = savedData.savings || (realSavings > 0 ? realSavings : 500000);
-
-    expenseInput.value = defExpense;
-    expenseRange.value = defExpense;
-    savingsInput.value = defSavings;
-    savingsRange.value = defSavings;
-
-    // Show toast if we auto-detected data
-    if (!savedData.expense && (realMonthlyExpense > 0 || realSavings > 0)) {
-        showToast('Synced with Portfolio & Expenses');
+    if (!saved.expense && (summary.monthlyExpenses > 0 || summary.investmentsCurrent > 0)) {
+        showToast('Pre-filled from your Expenses and Investments');
     }
-    if (savedData.inflation) inflationRange.value = savedData.inflation;
-    if (savedData.returnRate) returnRange.value = savedData.returnRate;
 
-    setupSync(expenseInput, expenseRange);
-    setupSync(savingsInput, savingsRange);
+    const update = () => { updateLabels(); calculate(); };
+    syncInputs($('expenseInput'), $('expenseRange'), update);
+    syncInputs($('savingsInput'), $('savingsRange'), update);
+    ['currentAgeInput', 'retirementAgeInput', 'lifeExpectancyRange', 'inflationRange', 'returnRange', 'postReturnRange']
+        .forEach(id => $(id).addEventListener('input', update));
+    $('savePlannerBtn').addEventListener('click', save);
 
-    const inputs = [currentAgeInput, retirementAgeInput, lifeExpectancyRange, expenseInput, expenseRange, savingsInput, savingsRange, inflationRange, returnRange];
-    inputs.forEach(el => el.addEventListener('input', () => {
-        updateLabels();
-        calculate();
-    }));
-
-    document.getElementById('savePlannerBtn').addEventListener('click', save);
-
-    updateLabels();
-    calculate();
+    update();
 }
 
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
+function readForm() {
+    return {
+        currentAge: parseInt($('currentAgeInput').value, 10),
+        retirementAge: parseInt($('retirementAgeInput').value, 10),
+        lifeExpectancy: parseInt($('lifeExpectancyRange').value, 10),
+        expense: parseFloat($('expenseInput').value) || 0,
+        savings: parseFloat($('savingsInput').value) || 0,
+        inflation: parseFloat($('inflationRange').value),
+        returnRate: parseFloat($('returnRange').value),
+        postReturnRate: parseFloat($('postReturnRange').value),
+    };
 }
 
 async function save() {
-    const data = {
-        currentAge: document.getElementById('currentAgeInput').value,
-        retirementAge: document.getElementById('retirementAgeInput').value,
-        lifeExpectancy: document.getElementById('lifeExpectancyRange').value,
-        expense: document.getElementById('expenseInput').value,
-        savings: document.getElementById('savingsInput').value,
-        inflation: document.getElementById('inflationRange').value,
-        returnRate: document.getElementById('returnRange').value
-    };
-    await StorageService.save('retirement', [data]);
-
-    // Sync back to Profile
-    const [profData] = await Promise.all([StorageService.load('profile') || []]);
-    const profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
-
-    if (profile) {
-        profile.age = parseInt(data.currentAge);
-        profile.retirementAge = parseInt(data.retirementAge);
-        profile.lifeExpectancy = parseInt(data.lifeExpectancy);
-        await StorageService.save('profile', [profile]);
-    }
-
-    showToast('Plan Saved & Profile Updated');
+    const data = readForm();
+    await StorageService.save('retirement', data);
+    const profile = await StorageService.load('profile');
+    await StorageService.save('profile', { ...profile, age: data.currentAge, retirementAge: data.retirementAge, lifeExpectancy: data.lifeExpectancy });
+    showToast('Plan saved and profile updated');
 }
 
 function initChart() {
-    const ctx = document.getElementById('retirementChart').getContext('2d');
-
-    if (Chart.getChart("retirementChart")) {
-        Chart.getChart("retirementChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = $('retirementChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'line',
-        data: {
-            labels: [],
-            datasets: [{
-                label: 'Projected Wealth',
-                data: [],
-                borderColor: '#F59E0B',
-                backgroundColor: 'rgba(245, 158, 11, 0.1)',
-                borderWidth: 3,
-                tension: 0.4,
-                fill: true,
-                pointRadius: 0,
-                pointHoverRadius: 6
-            }]
-        },
+        data: { labels: [], datasets: [{ label: 'Projected Wealth', data: [], borderColor: '#F59E0B', backgroundColor: 'rgba(245, 158, 11, 0.1)', borderWidth: 3, tension: 0.4, fill: true, pointRadius: 0, pointHoverRadius: 6 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
                 legend: { display: false },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrencyCompact(context.parsed.y);
-                        },
-                        title: function (context) {
-                            return 'Age ' + context[0].label;
-                        }
-                    }
-                }
+                tooltip: { callbacks: { label: (c) => ' ' + formatCurrencyCompact(c.parsed.y), title: (c) => 'Age ' + c[0].label } },
             },
             scales: {
                 x: { grid: { display: false }, ticks: { font: { size: 10 } } },
-                y: {
-                    position: 'right',
-                    grid: { color: '#f3f4f6' },
-                    ticks: {
-                        callback: (value) => formatCurrencyCompact(value),
-                        font: { size: 10 }
-                    }
-                }
-            }
-        }
+                y: { position: 'right', grid: { color: '#f3f4f6' }, ticks: { callback: (v) => formatCurrencyCompact(v), font: { size: 10 } } },
+            },
+        },
     });
 }
 
 function updateLabels() {
-    document.getElementById('lifeExpectancyDisplay').innerText = document.getElementById('lifeExpectancyRange').value;
-    document.getElementById('inflationDisplay').innerText = document.getElementById('inflationRange').value + '%';
-    document.getElementById('returnDisplay').innerText = document.getElementById('returnRange').value + '%';
+    $('lifeExpectancyDisplay').innerText = $('lifeExpectancyRange').value;
+    $('inflationDisplay').innerText = $('inflationRange').value + '%';
+    $('returnDisplay').innerText = $('returnRange').value + '%';
+    $('postReturnDisplay').innerText = $('postReturnRange').value + '%';
 }
 
 function calculate() {
-    // Get Values
-    const currentAge = parseInt(document.getElementById('currentAgeInput').value);
-    const retirementAge = parseInt(document.getElementById('retirementAgeInput').value);
-    const lifeExpectancy = parseInt(document.getElementById('lifeExpectancyRange').value);
-    const currentExpense = parseFloat(document.getElementById('expenseInput').value);
-    const currentSavings = parseFloat(document.getElementById('savingsInput').value);
-    const inflation = parseFloat(document.getElementById('inflationRange').value);
-    const roi = parseFloat(document.getElementById('returnRange').value);
+    const f = readForm();
+    const plan = retirementPlan({
+        currentAge: f.currentAge, retirementAge: f.retirementAge, lifeExpectancy: f.lifeExpectancy,
+        monthlyExpense: f.expense, savings: f.savings,
+        inflationPct: f.inflation, preReturnPct: f.returnRate, postReturnPct: f.postReturnRate,
+    });
 
-    if (retirementAge <= currentAge) return;
+    const err = $('planError');
+    if (!plan.valid) {
+        err.innerText = plan.reason;
+        err.classList.remove('hidden');
+        return;
+    }
+    err.classList.add('hidden');
 
-    document.getElementById('retAgeDisplay').innerText = retirementAge;
+    $('retAgeDisplay').innerText = f.retirementAge;
+    $('corpusDisplay').innerText = formatCurrencyCompact(plan.corpusNeeded);
+    $('futureExpenseDisplay').innerText = formatCurrency(plan.futureMonthlyExpense);
+    $('futureSavingsDisplay').innerText = formatCurrencyCompact(plan.fvSavings);
 
-    const yearsToRetirement = retirementAge - currentAge;
-    const yearsInRetirement = lifeExpectancy - retirementAge;
-    const monthsToRetirement = yearsToRetirement * 12;
-
-    const futureMonthlyExpense = currentExpense * Math.pow(1 + inflation / 100, yearsToRetirement);
-
-    // Corpus Calc
-    const postRetROI = Math.max(inflation + 1, 7);
-    const realRate = ((1 + postRetROI / 100) / (1 + inflation / 100)) - 1;
-    const annualExpenseAtRet = futureMonthlyExpense * 12;
-
-    let corpusNeeded = 0;
-    if (realRate === 0) {
-        corpusNeeded = annualExpenseAtRet * yearsInRetirement;
+    const sipDisplay = $('sipDisplay');
+    if (plan.onTrack) {
+        sipDisplay.innerHTML = '<span class="text-green-300">On track</span>';
+        $('sipNote').innerText = 'Current savings cover the corpus';
     } else {
-        corpusNeeded = annualExpenseAtRet * ((1 - Math.pow(1 + realRate, -yearsInRetirement)) / realRate);
-    }
-    corpusNeeded = corpusNeeded * (1 + realRate);
-
-    // FV Savings
-    const fvSavings = currentSavings * Math.pow(1 + roi / 100, yearsToRetirement);
-
-    // Gap
-    const gap = Math.max(0, corpusNeeded - fvSavings);
-
-    // SIP
-    const i = (roi / 100) / 12;
-    let sipRequired = 0;
-    if (gap > 0) {
-        if (i === 0) {
-            sipRequired = gap / monthsToRetirement;
-        } else {
-            sipRequired = gap * i / ((Math.pow(1 + i, monthsToRetirement) - 1) * (1 + i));
-        }
+        sipDisplay.innerText = formatCurrency(plan.additionalSip);
+        $('sipNote').innerText = 'To bridge the gap';
     }
 
-    // UI Updates
-    document.getElementById('corpusDisplay').innerText = formatCurrencyCompact(corpusNeeded);
-
-    const sipDisplay = document.getElementById('sipDisplay');
-    const extraNeeded = Math.max(0, sipRequired - activeSIP);
-
-    if (activeSIP > 0) {
-        // Advanced Display if user has active SIPs
-        if (extraNeeded > 0) {
-            sipDisplay.innerHTML = `<span class="text-orange-200">${formatCurrency(extraNeeded)}</span> <span class="text-xs text-white/60"> (+${formatCurrencyCompact(activeSIP)} active)</span>`;
-            sipDisplay.parentElement.querySelector('p:last-child').innerText = `Add this to your current SIPs`;
-        } else {
-            sipDisplay.innerHTML = `<span class="text-green-300">Goal Met!</span>`;
-            sipDisplay.parentElement.querySelector('p:last-child').innerText = `Your current ${formatCurrencyCompact(activeSIP)} SIP is enough`;
-        }
-    } else {
-        // Standard Display
-        sipDisplay.innerText = formatCurrency(sipRequired);
-    }
-
-    document.getElementById('futureExpenseDisplay').innerText = formatCurrency(futureMonthlyExpense);
-    document.getElementById('futureSavingsDisplay').innerText = formatCurrencyCompact(fvSavings);
-
-    updateChart(currentAge, retirementAge, currentSavings, sipRequired, roi);
-}
-
-function updateChart(startAge, endAge, initialWealth, monthlySip, annualRate) {
-    const labels = [];
-    const data = [];
-
-    let currentWealth = initialWealth;
-    const monthlyRate = (annualRate / 100) / 12;
-
-    for (let age = startAge; age <= endAge; age++) {
-        labels.push(age);
-        data.push(currentWealth);
-
-        for (let m = 0; m < 12; m++) {
-            currentWealth = (currentWealth + monthlySip) * (1 + monthlyRate);
-        }
-    }
-
-    if (myChart) {
-        myChart.data.labels = labels;
-        myChart.data.datasets[0].data = data;
-        myChart.update();
-    }
-}
-
-// Utils
-function setupSync(numInput, rngInput) {
-    numInput.addEventListener('input', () => rngInput.value = numInput.value);
-    rngInput.addEventListener('input', () => numInput.value = rngInput.value);
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.data.labels = plan.projection.map(p => p.age);
+    myChart.data.datasets[0].data = plan.projection.map(p => p.wealth);
+    myChart.update();
 }

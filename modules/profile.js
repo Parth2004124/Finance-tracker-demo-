@@ -1,8 +1,6 @@
 import { StorageService } from '../services/storage.js';
-
-let profile = {};
-let totalIncome = 0;
-let netWorth = 0;
+import { summarize } from '../services/finance.js';
+import { formatCurrency, showToast } from '../services/format.js';
 
 export function render(container) {
     container.innerHTML = `
@@ -25,7 +23,7 @@ export function render(container) {
                         <svg class="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
                         Personal Details
                     </h2>
-                    <span class="text-xs text-green-600 bg-green-50 px-3 py-1 rounded-full font-medium" id="syncStatus">Synced</span>
+                    <span class="text-xs text-gray-500 bg-gray-100 px-3 py-1 rounded-full font-medium" id="syncStatus">Saved in this browser</span>
                 </div>
 
                 <div class="p-8 grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -92,6 +90,23 @@ export function render(container) {
                 </div>
             </div>
 
+            <!-- Optional backup to the user's own Google Sheet -->
+            <div class="bg-white rounded-3xl shadow-sm border border-gray-100 p-6 space-y-3">
+                <div class="flex justify-between items-center">
+                    <h2 class="font-bold text-gray-700">Backup to your own Google Sheet <span class="text-xs font-normal text-gray-400">(optional)</span></h2>
+                    <span class="text-xs px-3 py-1 rounded-full font-medium" id="backupStatus"></span>
+                </div>
+                <p class="text-xs text-gray-500">Your data is stored only in this browser. To back it up, deploy <code>backend.gs</code> from this app's repository as an Apps Script web app in your own Google account and paste its URL here.</p>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <input type="url" id="syncUrlInput" placeholder="https://script.google.com/macros/s/.../exec" class="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    <button id="syncUrlSaveBtn" class="px-4 py-2 rounded-lg text-sm font-semibold bg-gray-800 text-white">Connect</button>
+                </div>
+                <div class="flex gap-2">
+                    <button id="pushBtn" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 text-gray-600 hover:bg-gray-50">Upload all data</button>
+                    <button id="pullBtn" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 text-gray-600 hover:bg-gray-50">Restore from sheet</button>
+                </div>
+            </div>
+
             <div id="toast" class="fixed bottom-4 right-4 bg-gray-800 text-white px-4 py-2 rounded-lg shadow-lg transform translate-y-20 transition-transform duration-300 z-50">
                 Profile Updated
             </div>
@@ -100,83 +115,77 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Load Data
-    const [profData, incData, nwData] = await Promise.all([
-        StorageService.load('profile') || [],
-        StorageService.load('income') || [],
-        StorageService.load('networth') || []
-    ]);
+    const state = await StorageService.loadAll(['profile', 'income', 'expenses', 'emi', 'investments', 'networth']);
+    const profile = state.profile;
+    const summary = summarize(state);
 
-    profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
-
-    // Aggregates
-    totalIncome = incData.reduce((sum, item) => {
-        let val = Number(item.monthlyVal);
-        if (typeof val !== 'number' || isNaN(val)) {
-            val = Number(item.amount);
-        }
-        if (typeof val !== 'number' || isNaN(val)) {
-            val = 0;
-        }
-        return sum + val;
-    }, 0);
-
-    // Net Worth Calculation
-    const totalAssets = nwData.filter(i => i.type === 'Asset').reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
-    const totalLiabilities = nwData.filter(i => i.type === 'Liability').reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
-    netWorth = totalAssets - totalLiabilities;
-
-    // 2. Bind UI
     const nameInput = document.getElementById('nameInput');
-    const ageInput = document.getElementById('ageInput');
-    const retAgeInput = document.getElementById('retAgeInput');
-    const lifeExpInput = document.getElementById('lifeExpInput');
-
     if (profile.name) {
         nameInput.value = profile.name;
         document.getElementById('avatarInitials').innerText = profile.name.charAt(0).toUpperCase();
     }
-    if (profile.age) ageInput.value = profile.age;
-    if (profile.retirementAge) retAgeInput.value = profile.retirementAge;
-    if (profile.lifeExpectancy) lifeExpInput.value = profile.lifeExpectancy;
+    if (profile.age) document.getElementById('ageInput').value = profile.age;
+    if (profile.retirementAge) document.getElementById('retAgeInput').value = profile.retirementAge;
+    if (profile.lifeExpectancy) document.getElementById('lifeExpInput').value = profile.lifeExpectancy;
 
-    document.getElementById('incomeDisplay').innerText = formatCurrency(totalIncome);
-    document.getElementById('netWorthDisplay').innerText = formatCurrency(netWorth);
-
+    document.getElementById('incomeDisplay').innerText = formatCurrency(summary.monthlyIncome);
+    document.getElementById('netWorthDisplay').innerText = formatCurrency(summary.netWorth);
     document.getElementById('saveBtn').addEventListener('click', save);
+
+    initBackup();
 }
 
 async function save() {
+    const existing = await StorageService.load('profile');
     const data = {
+        ...existing,
         name: document.getElementById('nameInput').value.trim(),
-        age: parseInt(document.getElementById('ageInput').value),
-        retirementAge: parseInt(document.getElementById('retAgeInput').value),
-        lifeExpectancy: parseInt(document.getElementById('lifeExpInput').value),
-        updatedAt: new Date().toISOString()
+        age: document.getElementById('ageInput').value,
+        retirementAge: document.getElementById('retAgeInput').value,
+        lifeExpectancy: document.getElementById('lifeExpInput').value,
+        updatedAt: new Date().toISOString(),
     };
-
-    if (!data.name) return alert('Please enter your name');
-
-    await StorageService.save('profile', [data]);
-
-    // Update visuals
-    document.getElementById('avatarInitials').innerText = data.name.charAt(0).toUpperCase();
-    showToast('Profile Saved');
-}
-
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
+    if (!data.name) {
+        showToast('Please enter your name');
+        document.getElementById('nameInput').focus();
+        return;
     }
+    if (data.age && data.retirementAge && Number(data.retirementAge) <= Number(data.age)) {
+        showToast('Retirement age must be after current age');
+        return;
+    }
+    await StorageService.save('profile', data);
+    document.getElementById('avatarInitials').innerText = data.name.charAt(0).toUpperCase();
+    showToast('Profile saved');
 }
 
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
+function initBackup() {
+    const input = document.getElementById('syncUrlInput');
+    const status = document.getElementById('backupStatus');
+    const refresh = () => {
+        const on = Boolean(StorageService.getSyncUrl());
+        status.innerText = on ? 'Backup connected' : 'Backup off';
+        status.className = `text-xs px-3 py-1 rounded-full font-medium ${on ? 'text-green-700 bg-green-50' : 'text-gray-500 bg-gray-100'}`;
+    };
+    input.value = StorageService.getSyncUrl();
+    refresh();
+
+    document.getElementById('syncUrlSaveBtn').addEventListener('click', () => {
+        try {
+            StorageService.setSyncUrl(input.value);
+            showToast(input.value.trim() ? 'Backup sheet connected' : 'Backup turned off');
+        } catch (e) {
+            showToast(e.message);
+        }
+        refresh();
+    });
+    const run = (fn, done) => async () => {
+        try { await fn(); showToast(done); } catch (e) { showToast(e.message); }
+    };
+    document.getElementById('pushBtn').addEventListener('click', run(() => StorageService.pushAll(), 'All data uploaded'));
+    document.getElementById('pullBtn').addEventListener('click', run(async () => {
+        if (!confirm('Replace the data in this browser with the copy in your sheet?')) throw new Error('Restore cancelled');
+        await StorageService.pullAll();
+        window.location.reload();
+    }, 'Restored from sheet'));
 }

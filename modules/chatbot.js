@@ -1,4 +1,6 @@
 import { StorageService } from '../services/storage.js';
+import { summarize } from '../services/finance.js';
+import { escapeHtml } from '../services/format.js';
 
 export const Chatbot = {
     isOpen: false,
@@ -8,13 +10,13 @@ export const Chatbot = {
     rules: [
         {
             id: 'low_savings',
-            test: (data) => data.savingsRate < 20,
+            test: (data) => data.savingsRate !== null && data.savingsRate < 20,
             msg: "Your savings rate is below 20%.",
             followUp: "To improve this, track your 'Wants' in the Expense Tracker. Aim to save at least 20% of your income before spending on luxuries."
         },
         {
             id: 'high_debt',
-            test: (data) => data.debtToIncome > 40,
+            test: (data) => data.debtToIncome !== null && data.debtToIncome > 40,
             msg: "Your Debt-to-Income ratio is high (>40%).",
             followUp: "Focus on the 'Snowball Method': Pay off the smallest loan first to build momentum, or the 'Avalanche Method': Pay off the highest interest loan first to save money."
         },
@@ -206,7 +208,9 @@ export const Chatbot = {
         const chatArea = document.getElementById('botChatArea');
         const div = document.createElement('div');
         div.className = sender === 'user' ? 'user-message' : 'bot-message';
-        div.innerHTML = text; // Allow Basic HTML
+        // Bot replies are app-authored HTML; anything the user typed is shown as plain text.
+        if (sender === 'user') div.textContent = text;
+        else div.innerHTML = text;
         chatArea.appendChild(div);
         chatArea.scrollTop = chatArea.scrollHeight;
     },
@@ -291,43 +295,19 @@ export const Chatbot = {
     },
 
     async aggregateData() {
-        const [nw, inv, emi, exp, inc, ins] = await Promise.all([
-            StorageService.load('networth'),
-            StorageService.load('investments'),
-            StorageService.load('emi'),
-            StorageService.load('expenses'),
-            StorageService.load('income'),
-            StorageService.load('insurance')
-        ]);
-
-        let assets = 0, liabilities = 0;
-        if (nw) {
-            assets = (parseFloat(nw.cash) || 0) + (parseFloat(nw.investments) || 0) + (parseFloat(nw.property) || 0);
-            liabilities = (parseFloat(nw.loans) || 0) + (parseFloat(nw.otherLiabilities) || 0);
-        }
-
-        const safeSum = (arr, key) => (arr || []).reduce((s, i) => {
-            const v = Number(i[key]);
-            return s + (isNaN(v) ? 0 : v);
-        }, 0);
-
-        const monthlyInc = safeSum(inc, 'monthlyVal');
-        const monthlyExp = safeSum(exp, 'monthlyVal');
-        const monthlyEmi = safeSum(emi, 'emi');
-        const totalExp = monthlyExp + monthlyEmi;
-
+        const s = summarize(await StorageService.loadAll(['networth', 'investments', 'emi', 'expenses', 'income', 'insurance', 'sip']));
         return {
-            netWorth: assets - liabilities,
-            assets,
-            liabilities,
-            income: monthlyInc,
-            totalExpense: totalExp,
-            freeCash: monthlyInc - totalExp,
-            savings: (parseFloat(nw?.cash) || 0),
-            investments: (inv || []).length,
-            insurance: (ins || []).length,
-            savingsRate: monthlyInc > 0 ? ((monthlyInc - totalExp) / monthlyInc) * 100 : 0,
-            debtToIncome: monthlyInc > 0 ? (monthlyEmi / monthlyInc) * 100 : 0
+            netWorth: s.netWorth,
+            assets: s.assets,
+            liabilities: s.liabilities,
+            income: s.monthlyIncome,
+            totalExpense: s.monthlyOutflow,
+            freeCash: s.freeCash,
+            savings: s.liquidAssets,
+            investments: s.counts.investments,
+            insurance: s.counts.policies,
+            savingsRate: s.savingsRate,
+            debtToIncome: s.debtToIncome,
         };
     },
 

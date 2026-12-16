@@ -1,4 +1,6 @@
 import { StorageService } from '../services/storage.js';
+import { summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, formatPercent } from '../services/format.js';
 
 let myChart = null;
 
@@ -12,7 +14,7 @@ export function render(container) {
                     <p class="text-gray-500 text-sm">Your financial health at a glance</p>
                 </div>
                 <div class="mt-4 md:mt-0 bg-white px-4 py-2 rounded-full shadow-sm text-sm font-medium text-indigo-600 border border-indigo-100">
-                    <span id="lastUpdated">Updated just now</span>
+                    <span id="lastUpdated">Saved in this browser</span>
                 </div>
             </div>
 
@@ -68,7 +70,7 @@ export function render(container) {
                 <div class="bg-white rounded-3xl p-6 shadow-lg border border-gray-100 group hover:shadow-xl transition-shadow duration-300">
                      <div class="flex justify-between items-start mb-4">
                         <div>
-                            <p class="text-gray-400 text-xs font-bold uppercase tracking-wider">Total Investments</p>
+                            <p class="text-gray-400 text-xs font-bold uppercase tracking-wider">Investments (Current Value)</p>
                             <h2 class="text-3xl font-bold text-purple-600 mt-1" id="dashInvestments">₹0</h2>
                         </div>
                         <div class="bg-purple-50 text-purple-600 p-2 rounded-xl">
@@ -81,7 +83,7 @@ export function render(container) {
                             <p class="font-bold text-gray-700" id="dashSIP">₹0</p>
                         </div>
                         <div class="p-3 bg-gray-50 rounded-xl">
-                            <p class="text-[10px] text-gray-400 font-bold uppercase">Lumpsum</p>
+                            <p class="text-[10px] text-gray-400 font-bold uppercase">Amount Invested</p>
                             <p class="font-bold text-gray-700" id="dashLumpsum">₹0</p>
                         </div>
                     </div>
@@ -158,298 +160,83 @@ export function render(container) {
     `;
 }
 
+const $ = (id) => document.getElementById(id);
+const setBar = (id, pct) => { const el = $(id); if (el) el.style.width = `${Math.max(0, Math.min(100, pct || 0))}%`; };
+
 export async function init() {
-    // Show loading
-    // document.getElementById('loadingOverlay').classList.remove('hidden');
-
     try {
-        // Parallel Data Fetch
-        const [networthData, investmentData, emiData, expenseData, incomeData, sipData, profileData] = await Promise.all([
-            StorageService.load('networth'),
-            StorageService.load('investments'),
-            StorageService.load('emi'),
-            StorageService.load('expenses'),
-            StorageService.load('income'),
-            StorageService.load('sip'),
-            StorageService.load('profile')
-        ]);
+        const state = await StorageService.loadAll(['profile', 'networth', 'investments', 'emi', 'expenses', 'income', 'sip', 'insurance']);
+        const s = summarize(state);
 
-        const profile = Array.isArray(profileData) ? (profileData[0] || {}) : (profileData || {});
-
-        // Display Name
         const welcomeTitle = document.querySelector('h1.text-3xl');
-        if (welcomeTitle && profile && profile.name) {
-            welcomeTitle.innerText = `Welcome back, ${profile.name.split(' ')[0]}!`;
-        }
+        if (welcomeTitle && state.profile.name) welcomeTitle.innerText = `Welcome back, ${state.profile.name.split(' ')[0]}!`;
 
-        // --- 0. Self-Healing Data Sync ---
-        // Ensure stale "ghost" system entries in Net Worth match reality
-        let dataHealed = false;
+        $('dashNetWorth').innerText = formatCurrencyCompact(s.netWorth);
+        $('dashAssets').innerText = formatCurrencyCompact(s.assets);
+        $('dashLiabilities').innerText = formatCurrencyCompact(s.liabilities);
 
-        // Helper to safe sum
-        const sumList = (list, key) => (list || []).reduce((s, i) => s + (Number(key ? (i[key] || 0) : (i || 0)) || 0), 0);
+        $('dashFreeCash').innerText = formatCurrency(s.freeCash);
+        $('dashFreeCash').className = `text-3xl font-bold mt-1 ${s.freeCash >= 0 ? 'text-emerald-600' : 'text-red-600'}`;
+        $('dashIncome').innerText = formatCurrency(s.monthlyIncome);
+        $('dashOutflow').innerText = formatCurrency(s.monthlyOutflow);
+        setBar('cashFlowBar', s.monthlyIncome > 0 ? (s.freeCash / s.monthlyIncome) * 100 : 0);
 
-        // Check Loans
-        const realTotalLoans = sumList(emiData, 'principal');
-        const nwLoanEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Total Outstanding Loans') : -1;
+        $('dashInvestments').innerText = formatCurrencyCompact(s.investmentsCurrent);
+        $('dashLumpsum').innerText = formatCurrencyCompact(s.investmentsInvested);
+        $('dashSIP').innerText = formatCurrency(s.sipMonthly);
 
-        if (nwLoanEntryIdx !== -1) {
-            // Entry exists, check mismatch
-            if (networthData[nwLoanEntryIdx].amount !== realTotalLoans) {
-                if (realTotalLoans === 0) {
-                    networthData.splice(nwLoanEntryIdx, 1); // Delete ghost
-                } else {
-                    networthData[nwLoanEntryIdx].amount = realTotalLoans; // Update
-                }
-                dataHealed = true;
-            }
-        } else if (realTotalLoans > 0 && Array.isArray(networthData)) {
-            // Missing entry? Add it (Optional, but good for consistency)
-            networthData.push({
-                id: 'sys_emi',
-                isSystem: true,
-                type: 'Liability',
-                name: 'Total Outstanding Loans',
-                category: 'Personal Loan',
-                amount: realTotalLoans
-            });
-            dataHealed = true;
-        }
+        $('savingsRate').innerText = formatPercent(s.savingsRate);
+        setBar('savingsRateBar', s.savingsRate);
+        $('dtiRatio').innerText = formatPercent(s.debtToIncome);
+        setBar('dtiBar', s.debtToIncome);
 
-        // Check Investments (same logic)
-        // Note: investmentData uses 'current' property, defaulting to amount if missing
-        const sumInv = (investmentData || []).reduce((sum, item) => sum + (Number(item.current) || Number(item.amount) || 0), 0);
-
-        const nwInvEntryIdx = Array.isArray(networthData) ? networthData.findIndex(e => e.name === 'Investment Portfolio') : -1;
-
-        if (nwInvEntryIdx !== -1) {
-            if (networthData[nwInvEntryIdx].amount !== sumInv) {
-                if (sumInv === 0) {
-                    networthData.splice(nwInvEntryIdx, 1);
-                } else {
-                    networthData[nwInvEntryIdx].amount = sumInv;
-                }
-                dataHealed = true;
-            }
-        }
-
-        if (dataHealed && Array.isArray(networthData)) {
-            console.log("Self-healed Net Worth data mismatch.");
-            StorageService.save('networth', networthData);
-        }
-
-        // --- Calculation Logic ---
-
-        // Helper to safely parse any value (string/number/null)
-        const parseVal = (val) => {
-            if (!val) return 0;
-            if (typeof val === 'number') return val;
-            let str = String(val).replace(/,/g, '').replace(/[^\d.-]/g, ''); // Strip commas and symbols
-            const num = Number(str);
-            return isNaN(num) ? 0 : num;
-        };
-
-        // 1. Net Worth
-        let assets = 0, liabilities = 0;
-        let liquidAssets = 0; // For Emergency Fund
-
-        if (Array.isArray(networthData)) {
-            networthData.forEach(item => {
-                const amt = parseVal(item.amount);
-                if (item.type === 'Asset') {
-                    assets += amt;
-                    // Calculate Liquid Assets for Emergency Fund
-                    const cat = (item.category || '').trim();
-                    if (['Bank/Cash', 'Fixed Deposit', 'Stocks/MF'].includes(cat) || cat === 'Details' || item.category === 'Bank/Cash') {
-                        liquidAssets += amt;
-                    }
-                } else if (item.type === 'Liability') {
-                    liabilities += amt;
-                }
-            });
-        } else if (networthData) {
-            // Legacy object fallback (just in case)
-            assets = parseVal(networthData.cash) + parseVal(networthData.investments) + parseVal(networthData.property);
-            liabilities = parseVal(networthData.loans) + parseVal(networthData.otherLiabilities);
-        }
-
-        // Fallback for Liquid Assets
-        if (liquidAssets === 0 && assets > 0) liquidAssets = assets * 0.2; // Fallback assumption
-
-        const netWorth = assets - liabilities;
-
-        // 2. Cash Flow
-        const sumValues = (arr, key) => (arr || []).reduce((sum, item) => {
-            if (!item) return sum;
-            return sum + parseVal(item[key]);
-        }, 0);
-
-        const monthlyIncome = sumValues(incomeData, 'monthlyVal');
-        const monthlyExpense = sumValues(expenseData, 'monthlyVal');
-        const monthlyEMI = sumValues(emiData, 'emi');
-
-        const monthlyOutflow = monthlyExpense + monthlyEMI;
-        const freeCash = monthlyIncome - monthlyOutflow;
-
-        // 3. Investments
-        const lumpsum = (investmentData || []).reduce((sum, item) => sum + (Number(item.amount) || Number(item.invested) || 0), 0);
-        const sipMonthly = (sipData || []).reduce((sum, item) => sum + (Number(item.investment) || 0), 0);
-        const totalInvestmentValue = lumpsum; // Start with manual, SIP value is projected so we might just show flow
-
-        // --- Ratios ---
-        const savingsRate = monthlyIncome > 0 ? ((monthlyIncome - monthlyOutflow) / monthlyIncome) * 100 : 0;
-        const dti = monthlyIncome > 0 ? (monthlyEMI / monthlyIncome) * 100 : 0;
-
-        // --- Update UI ---
-
-        // Net Worth
-        document.getElementById('dashNetWorth').innerText = formatCurrencyCompact(netWorth);
-        document.getElementById('dashAssets').innerText = formatCurrencyCompact(assets);
-        document.getElementById('dashLiabilities').innerText = formatCurrencyCompact(liabilities);
-
-        // Cash Flow
-        document.getElementById('dashFreeCash').innerText = formatCurrency(freeCash);
-        document.getElementById('dashIncome').innerText = formatCurrency(monthlyIncome);
-        document.getElementById('dashOutflow').innerText = formatCurrency(monthlyOutflow);
-
-        const cfPercent = monthlyIncome > 0 ? Math.min(100, (monthlyOutflow / monthlyIncome) * 100) : 0;
-        document.getElementById('cashFlowBar').style.width = `${Math.min(100, (freeCash / monthlyIncome) * 100)}%`;
-
-        // Investments
-        document.getElementById('dashInvestments').innerText = formatCurrencyCompact(totalInvestmentValue + (sipMonthly * 12)); // Rough annual addition
-        document.getElementById('dashLumpsum').innerText = formatCurrencyCompact(lumpsum);
-        document.getElementById('dashSIP').innerText = formatCurrency(sipMonthly);
-
-        // Health
-        document.getElementById('savingsRate').innerText = `${Math.round(savingsRate)}%`;
-        const sBar = document.getElementById('savingsRateBar');
-        if (sBar) sBar.style.width = `${Math.min(100, savingsRate)}%`;
-
-        document.getElementById('dtiRatio').innerText = `${Math.round(dti)}%`;
-        const dBar = document.getElementById('dtiBar');
-        if (dBar) dBar.style.width = `${Math.min(100, dti)}%`;
-
-        // Emergency Fund (Cash / Monthly Outflow)
-
-        let runwayText = "0 Mo";
-        let runwayVal = 0;
-
-        if (monthlyOutflow > 0) {
-            runwayVal = liquidAssets / monthlyOutflow;
-            runwayText = `${runwayVal.toFixed(1)} Mo`;
-        } else if (liquidAssets > 0) {
-            runwayText = "∞ Safe"; // Zero expenses but has cash
-            runwayVal = 100; // Full bar
+        const eBar = $('emergencyBar');
+        if (s.emergencyMonths === null) {
+            $('emergencyRatio').innerText = s.liquidAssets > 0 ? 'No outflows yet' : 'Add data';
+            setBar('emergencyBar', 0);
         } else {
-            runwayText = "N/A"; // No cash, no expenses
+            $('emergencyRatio').innerText = `${s.emergencyMonths.toFixed(1)} Mo`;
+            setBar('emergencyBar', (s.emergencyMonths / 6) * 100);
+            if (eBar) eBar.className = `h-full ${s.emergencyMonths < 3 ? 'bg-red-500' : s.emergencyMonths < 6 ? 'bg-yellow-500' : 'bg-green-500'}`;
         }
 
-        document.getElementById('emergencyRatio').innerText = runwayText;
-        const eBar = document.getElementById('emergencyBar');
-        if (eBar) {
-            eBar.style.width = `${Math.min(100, (runwayVal / 6) * 100)}%`;
-            if (runwayVal < 3) eBar.className = "bg-red-500 h-full";
-            else if (runwayVal < 6) eBar.className = "bg-yellow-500 h-full";
-            else eBar.className = "bg-green-500 h-full";
-        }
-
-        // --- Chart ---
-        renderChart(assets, liabilities, monthlyIncome, monthlyOutflow);
-
+        renderChart(s.assets, s.liabilities, s.monthlyIncome, s.monthlyOutflow);
     } catch (e) {
-        console.error("Dashboard Load Error", e);
+        console.error('Dashboard load error', e);
         const container = document.querySelector('.max-w-6xl');
         if (container) {
             const errDiv = document.createElement('div');
-            errDiv.className = "bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-4";
-            errDiv.innerHTML = `<strong class="font-bold">Error:</strong> <span class="block sm:inline">${e.message}</span><br/><small>${e.stack}</small>`;
+            errDiv.className = 'bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4';
+            errDiv.innerText = `Could not load the dashboard: ${e.message}`;
             container.prepend(errDiv);
         }
     }
 }
 
-function renderChart(assets, liabilities, income, expense) {
-    try {
-        const canvas = document.getElementById('allocationChart');
-        if (!canvas) return;
-
-        const ctx = canvas.getContext('2d');
-
-        if (typeof Chart === 'undefined') {
-            console.warn("Chart.js not loaded");
-            return;
-        }
-
-        if (Chart.getChart("allocationChart")) {
-            Chart.getChart("allocationChart").destroy();
-        }
-
-        myChart = new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: ['Wealth Balance', 'Monthly Cash Flow'],
-                datasets: [
-                    {
-                        label: 'Positive (Assets/Income)',
-                        data: [assets, income],
-                        backgroundColor: '#4F46E5', // Indigo
-                        borderRadius: 6,
-                        barPercentage: 0.5
-                    },
-                    {
-                        label: 'Negative (Liabilities/Expense)',
-                        data: [liabilities, expense],
-                        backgroundColor: '#EF4444', // Red
-                        borderRadius: 6,
-                        barPercentage: 0.5
-                    }
-                ]
+function renderChart(assets, liabilities, income, outflow) {
+    const canvas = $('allocationChart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
+        type: 'bar',
+        data: {
+            labels: ['Wealth Balance', 'Monthly Cash Flow'],
+            datasets: [
+                { label: 'Assets / Income', data: [assets, income], backgroundColor: '#4F46E5', borderRadius: 6, barPercentage: 0.5 },
+                { label: 'Liabilities / Outflow', data: [liabilities, outflow], backgroundColor: '#EF4444', borderRadius: 6, barPercentage: 0.5 },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 6 } },
+                tooltip: { callbacks: { label: (c) => ' ' + formatCurrencyCompact(c.parsed.y) } },
             },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 6 } },
-                    tooltip: {
-                        callbacks: {
-                            label: function (context) {
-                                return ' ' + formatCurrencyCompact(context.parsed.y);
-                            }
-                        }
-                    }
-                },
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        grid: { display: false },
-                        ticks: { callback: (val) => formatCurrencyCompact(val) }
-                    },
-                    x: {
-                        grid: { display: false }
-                    }
-                }
-            }
-        });
-    } catch (e) {
-        console.error("Chart render error:", e);
-    }
-}
-
-function formatCurrency(num) {
-    if (isNaN(num) || num === null || num === undefined) return "₹0";
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    if (isNaN(num) || num === null || num === undefined) return "₹0";
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+            scales: {
+                y: { beginAtZero: true, grid: { display: false }, ticks: { callback: (v) => formatCurrencyCompact(v) } },
+                x: { grid: { display: false } },
+            },
+        },
+    });
 }

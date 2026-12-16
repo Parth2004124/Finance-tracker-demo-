@@ -1,23 +1,19 @@
 import { StorageService } from '../services/storage.js';
+import { investmentSummary, summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let investments = [];
-let annualIncome = 0; // Cached
+let annualIncome = 0;
 let myChart = null;
 
-// Colors & Icons
 const typeColors = {
-    'Stocks': '#8B5CF6',       // Violet 500
-    'Mutual Fund': '#EC4899',  // Pink 500
-    'Gold': '#F59E0B',         // Amber 500
-    'Real Estate': '#10B981',  // Emerald 500
-    'Fixed Deposit': '#3B82F6',// Blue 500
-    'Crypto': '#6366F1',       // Indigo 500
-    'Other': '#9CA3AF'         // Gray 400
+    'Stocks': '#8B5CF6', 'Mutual Fund': '#EC4899', 'Gold': '#F59E0B', 'Real Estate': '#10B981',
+    'Fixed Deposit': '#3B82F6', 'Crypto': '#6366F1', 'Other': '#9CA3AF',
 };
 
 const typeIcons = {
     'Stocks': '📈', 'Mutual Fund': '📊', 'Gold': '🥇',
-    'Real Estate': '🏠', 'Fixed Deposit': '🏦', 'Crypto': '₿', 'Other': '💼'
+    'Real Estate': '🏠', 'Fixed Deposit': '🏦', 'Crypto': '₿', 'Other': '💼',
 };
 
 export function render(container) {
@@ -163,204 +159,102 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore & Interconnect
-    const [invData, incData, sipData] = await Promise.all([
-        StorageService.load('investments') || [],
-        StorageService.load('income') || [],
-        StorageService.load('sip') || []
-    ]);
-    investments = invData;
-    annualIncome = incData.reduce((sum, item) => sum + item.amount, 0) * 12;
+    const state = await StorageService.loadAll(['investments', 'income']);
+    investments = state.investments;
+    annualIncome = summarize(state).monthlyIncome * 12;
 
-    // Auto-Add SIP Portfolio (Runtime Only)
-    // We treat the "Total Invested" as the cost basis, and "Total Maturity" as the current value?
-    // Actually no, SIP maturity is FUTURE value. 
-    // For "Current Portfolio", we should probably mostly care about "Monthly Investment".
-    // But to show it in the chart, let's show the "Projected" or just the "Running Monthly" flow?
-    // User asked "synced with investments". Usually, SIPs are investments. 
-    // Let's add a placeholder for "Active SIPs" effectively showing the committed monthly amount x 12 (annual) or just the accumulated value?
-    // Let's use the SIP module's "Total Invested" field which represents the full tenure amount? No.
-    // Let's adhere to "Investments" usually meaning "Assets held". 
-    // Since we don't track "how long SIP has run", we can't know current value. 
-    // We will show "SIP Commitment (Annual)" or something?
-    // Better: Show "SIP Goals Portfolio" as a projection.
-    // WAIT: Use the primitive logic: Invested = Monthly * 12 (Annualized flow), Current = Invested.
-    // OR: Just don't show it as an asset, but show it in the list?
-    // Let's show: Invested = 0, Current = 0? No that's useless.
-    // Let's show: Invested = Monthly * 12. Current = Monthly * 12. Just to represent the flow in the pie chart.
-    const monthlySIP = sipData.reduce((sum, s) => sum + s.investment, 0);
-    if (monthlySIP > 0) {
-        investments = investments.filter(i => !i.isSystem);
-        investments.push({
-            id: 'sys_sip',
-            isSystem: true,
-            name: 'SIP Portfolio (Annualized)',
-            type: 'Mutual Fund',
-            invested: monthlySIP * 12,
-            current: monthlySIP * 12, // Placeholder
-            diff: 0,
-            percent: 0
-        });
-    }
-
-    // 2. Chart
     initChart();
+    syncInputs(document.getElementById('investedInput'), document.getElementById('investedRange'), updatePreview);
+    syncInputs(document.getElementById('currentInput'), document.getElementById('currentRange'), updatePreview);
 
-    // 3. UI
-    const investedInput = document.getElementById('investedInput');
-    if (!investedInput) return; // Stop if view switched (Async race condition fix)
-
-    const investedRange = document.getElementById('investedRange');
-    const currentInput = document.getElementById('currentInput');
-    const currentRange = document.getElementById('currentRange');
-
-    setupSync(investedInput, investedRange);
-    setupSync(currentInput, currentRange);
-
-    [investedInput, currentInput].forEach(el => {
-        el.addEventListener('input', updatePreview);
-    });
-
-    // Safe Event Binding Helper
-    const bind = (id, event, handler) => {
-        const el = document.getElementById(id);
-        if (el) el.addEventListener(event, handler);
-    };
-
-    bind('addInvestBtn', 'click', addInvestment);
-    bind('clearAllBtn', 'click', clearAll);
+    document.getElementById('addInvestBtn').addEventListener('click', addInvestment);
+    document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     updatePreview();
+    refresh();
+}
+
+async function save() {
+    await StorageService.save('investments', investments);
+    showToast('Saved');
+}
+
+function refresh() {
     renderList();
     updateDashboard();
 }
 
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
-}
-
-async function save() {
-    const dataToSave = investments.filter(i => !i.isSystem);
-    await StorageService.save('investments', dataToSave);
-    showToast('Saved');
-}
-
 function initChart() {
-    const ctx = document.getElementById('allocationChart').getContext('2d');
-
-    if (Chart.getChart("allocationChart")) {
-        Chart.getChart("allocationChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('allocationChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
-        data: {
-            labels: [],
-            datasets: [{
-                data: [],
-                backgroundColor: [],
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
+        data: { labels: [], datasets: [{ data: [], backgroundColor: [], borderWidth: 0, hoverOffset: 4 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             cutout: '70%',
             plugins: {
                 legend: { position: 'right', labels: { boxWidth: 12, font: { family: "'Inter', sans-serif", size: 10 } } },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrency(context.parsed);
-                        }
-                    }
-                }
-            }
-        }
+                tooltip: { callbacks: { label: (context) => ' ' + formatCurrency(context.parsed) } },
+            },
+        },
     });
 }
 
+function plText(diff, percent, compact = true) {
+    const sign = diff >= 0 ? '+' : '';
+    return `${sign}${compact ? formatCurrencyCompact(diff) : formatCurrency(diff)} (${sign}${percent.toFixed(1)}%)`;
+}
+
 function updatePreview() {
-    const invested = parseFloat(document.getElementById('investedInput').value) || 0;
-    const current = parseFloat(document.getElementById('currentInput').value) || 0;
-
-    const diff = current - invested;
-    const percent = invested > 0 ? ((diff / invested) * 100).toFixed(1) : 0;
-
-    let colorClass = diff >= 0 ? 'text-green-500' : 'text-red-500';
-    let sign = diff >= 0 ? '+' : '';
-
-    const previewPL = document.getElementById('previewPL');
-    previewPL.className = `text-lg font-bold ${colorClass}`;
-    previewPL.innerText = `${sign}${formatCurrencyCompact(diff)} (${sign}${percent}%)`;
+    const s = investmentSummary({
+        invested: parseFloat(document.getElementById('investedInput').value) || 0,
+        current: parseFloat(document.getElementById('currentInput').value) || 0,
+    });
+    const el = document.getElementById('previewPL');
+    el.className = `text-lg font-bold ${s.diff >= 0 ? 'text-green-500' : 'text-red-500'}`;
+    el.innerText = plText(s.diff, s.percent);
 }
 
 function addInvestment() {
-    const assetNameInput = document.getElementById('assetName');
-    const investedInput = document.getElementById('investedInput');
-    const currentInput = document.getElementById('currentInput');
-    const typeInput = document.getElementById('typeInput');
+    const nameInput = document.getElementById('assetName');
+    const invested = parseFloat(document.getElementById('investedInput').value);
+    const current = parseFloat(document.getElementById('currentInput').value);
+    if (!(invested >= 0) || !(current >= 0)) return showToast('Enter invested and current values');
 
-    const name = assetNameInput.value.trim() || `Asset ${investments.length + 1}`;
-    const invested = parseFloat(investedInput.value);
-    const current = parseFloat(currentInput.value);
-    const type = typeInput.value;
-
-    if (isNaN(invested) || isNaN(current)) return;
-
-    const diff = current - invested;
-    const percent = invested > 0 ? (diff / invested) * 100 : 0;
-
-    const investment = {
+    investments.push({
         id: Date.now(),
-        name,
-        type,
+        name: nameInput.value.trim() || `Asset ${investments.length + 1}`,
+        type: document.getElementById('typeInput').value,
         invested,
         current,
-        diff,
-        percent
-    };
-
-    investments.push(investment);
+    });
     save();
-
-    assetNameInput.value = "";
-    assetNameInput.focus();
-
-    renderList();
-    updateDashboard();
+    nameInput.value = '';
+    nameInput.focus();
+    refresh();
 }
 
 function deleteItem(id) {
     investments = investments.filter(i => i.id !== id);
     save();
-    renderList();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure?')) {
-        investments = [];
-        save();
-        renderList();
-        updateDashboard();
-    }
+    if (!confirm('Remove all investments?')) return;
+    investments = [];
+    save();
+    refresh();
 }
 
 function renderList() {
     const listContainer = document.getElementById('listContainer');
     const emptyState = document.getElementById('emptyState');
-    const badge = document.getElementById('investCountBadge');
+    document.getElementById('investCountBadge').innerText = investments.length;
 
     listContainer.innerHTML = '';
-    badge.innerText = investments.length;
-
     if (investments.length === 0) {
         listContainer.appendChild(emptyState);
         emptyState.style.display = 'flex';
@@ -368,123 +262,65 @@ function renderList() {
     }
 
     [...investments].reverse().forEach(item => {
+        const s = investmentSummary(item);
         const div = document.createElement('div');
         div.className = 'bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4 relative group hover:shadow-md transition-shadow';
-
-        const sign = item.diff >= 0 ? '+' : '';
-        const plClass = item.diff >= 0 ? 'text-green-500' : 'text-red-500';
-        const plText = `${sign}${item.percent.toFixed(1)}%`;
-
         div.innerHTML = `
             <div class="flex items-center gap-4 w-full sm:w-auto">
                 <div class="w-10 h-10 rounded-full bg-violet-50 text-violet-600 flex items-center justify-center font-bold text-lg border border-violet-100">
                     <span class="text-sm">${typeIcons[item.type] || '💼'}</span>
                 </div>
                 <div>
-                    <h4 class="font-bold text-gray-800">${item.name}</h4>
+                    <h4 class="font-bold text-gray-800">${escapeHtml(item.name)}</h4>
                     <div class="flex gap-2 text-[10px] font-bold uppercase tracking-wide mt-1">
-                        <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${item.type}</span>
+                        <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${escapeHtml(item.type)}</span>
                     </div>
                 </div>
             </div>
-            
             <div class="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
                 <div class="text-right">
                     <p class="text-xs text-gray-400 uppercase">Current Value</p>
-                    <p class="font-bold text-gray-800">${formatCurrency(item.current)}</p>
+                    <p class="font-bold text-gray-800">${formatCurrency(s.current)}</p>
                 </div>
                 <div class="text-right w-20">
                     <p class="text-xs text-gray-400 uppercase">Return</p>
-                    <p class="font-bold ${plClass}">${plText}</p>
+                    <p class="font-bold ${s.diff >= 0 ? 'text-green-500' : 'text-red-500'}">${s.diff >= 0 ? '+' : ''}${s.percent.toFixed(1)}%</p>
                 </div>
-                
-                ${item.isSystem ?
-                `<span class="text-xs font-bold text-violet-400 bg-violet-50 px-2 py-1 rounded">Synced</span>` :
-                `<button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
-                    </button>`
-            }
+                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" aria-label="Delete ${escapeHtml(item.name)}">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                </button>
             </div>
         `;
-
-        const delBtn = div.querySelector('.delete-btn');
-        if (delBtn) {
-            delBtn.addEventListener('click', () => deleteItem(item.id));
-        }
+        div.querySelector('.delete-btn').addEventListener('click', () => deleteItem(item.id));
         listContainer.appendChild(div);
     });
 }
 
 function updateDashboard() {
-    const totalInvested = investments.reduce((sum, item) => sum + item.invested, 0);
-    const totalValue = investments.reduce((sum, item) => sum + item.current, 0);
-    const totalDiff = totalValue - totalInvested;
-    const totalPercent = totalInvested > 0 ? (totalDiff / totalInvested) * 100 : 0;
+    const totals = investmentSummary({
+        invested: investments.reduce((s, i) => s + i.invested, 0),
+        current: investments.reduce((s, i) => s + i.current, 0),
+    });
 
-    document.getElementById('totalValueDisplay').innerText = formatCurrency(totalValue);
+    document.getElementById('totalValueDisplay').innerText = formatCurrency(totals.current);
+    document.getElementById('totalInvestedDisplay').innerText = formatCurrencyCompact(totals.invested);
 
-    // Dynamic Income Benchmark
-    if (annualIncome > 0) {
-        const ratio = (totalValue / annualIncome).toFixed(1);
-        const subtext = document.querySelector('.text-violet-200.text-xs');
-        if (subtext) subtext.innerHTML = `Portfolio Value <span class="opacity-75">(${ratio}x Annual Income)</span>`;
+    const subtext = document.querySelector('.text-violet-200.text-xs');
+    if (subtext) {
+        subtext.innerHTML = annualIncome > 0
+            ? `Current Portfolio Value <span class="opacity-75">(${(totals.current / annualIncome).toFixed(1)}x Annual Income)</span>`
+            : 'Current Portfolio Value';
     }
-    document.getElementById('totalInvestedDisplay').innerText = formatCurrencyCompact(totalInvested);
 
     const plDisplay = document.getElementById('totalPLDisplay');
-    const sign = totalDiff >= 0 ? '+' : '';
-    plDisplay.innerText = `${sign}${formatCurrencyCompact(totalDiff)} (${sign}${totalPercent.toFixed(1)}%)`;
-    plDisplay.className = totalDiff >= 0 ? "text-lg font-bold text-green-300" : "text-lg font-bold text-red-300";
+    plDisplay.innerText = plText(totals.diff, totals.percent);
+    plDisplay.className = `text-lg font-bold ${totals.diff >= 0 ? 'text-green-300' : 'text-red-300'}`;
 
     const typeTotals = {};
-    investments.forEach(item => {
-        typeTotals[item.type] = (typeTotals[item.type] || 0) + item.current;
-    });
-
+    investments.forEach(i => { typeTotals[i.type] = (typeTotals[i.type] || 0) + i.current; });
     const labels = Object.keys(typeTotals);
-    const data = Object.values(typeTotals);
-    const bgColors = labels.map(t => typeColors[t] || '#ccc');
-
-    if (myChart) {
-        if (investments.length === 0) {
-            myChart.data.labels = [];
-            myChart.data.datasets[0].data = [];
-        } else {
-            myChart.data.labels = labels;
-            myChart.data.datasets[0].data = data;
-            myChart.data.datasets[0].backgroundColor = bgColors;
-        }
-        myChart.update();
-    }
-}
-
-// Utils
-function setupSync(numInput, rngInput) {
-    if (!numInput || !rngInput) return;
-
-    numInput.addEventListener('input', () => {
-        rngInput.value = numInput.value;
-        updatePreview();
-    });
-    rngInput.addEventListener('input', () => {
-        numInput.value = rngInput.value;
-        updatePreview();
-    });
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.data.labels = labels;
+    myChart.data.datasets[0].data = Object.values(typeTotals);
+    myChart.data.datasets[0].backgroundColor = labels.map(t => typeColors[t] || '#ccc');
+    myChart.update();
 }

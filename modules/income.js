@@ -1,7 +1,8 @@
 import { StorageService } from '../services/storage.js';
+import { toMonthly, toAnnual } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let incomes = [];
-let profile = {};
 let myChart = null;
 let currentFrequency = 'Monthly';
 
@@ -123,22 +124,10 @@ export function render(container) {
 }
 
 export async function init() {
-    const [incData, profData] = await Promise.all([
-        StorageService.load('income') || [],
-        StorageService.load('profile') || []
-    ]);
-    incomes = incData;
-    profile = Array.isArray(profData) ? (profData[0] || {}) : profData;
+    incomes = await StorageService.load('income');
 
-    // 2. Chart
     initChart();
-
-    // 3. UI
-    const amountInput = document.getElementById('amountInput');
-    const amountRange = document.getElementById('amountRange');
-
-    setupSync(amountInput, amountRange);
-    amountInput.addEventListener('input', updatePreview);
+    syncInputs(document.getElementById('amountInput'), document.getElementById('amountRange'), updatePreview);
 
     document.getElementById('btnMonthly').addEventListener('click', () => setFrequency('Monthly'));
     document.getElementById('btnYearly').addEventListener('click', () => setFrequency('Yearly'));
@@ -146,57 +135,25 @@ export async function init() {
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     setFrequency('Monthly');
-    renderList();
-    updateDashboard();
-}
-
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
+    refresh();
 }
 
 async function save() {
     await StorageService.save('income', incomes);
-
-    // Sync to Profile
-    const total = incomes.reduce((sum, item) => {
-        const val = Number(item.annualVal);
-        return sum + (isNaN(val) ? 0 : val);
-    }, 0) / 12; // Monthly average
-
-    // Silent update if profile exists (don't overwrite name/age if null, but if they exist keep them)
-    if (profile) {
-        profile.monthlyIncome = total; // Add this field
-        await StorageService.save('profile', [profile]);
-    }
-
     showToast('Saved');
 }
 
+function refresh() {
+    renderList();
+    updateDashboard();
+}
+
 function initChart() {
-    const ctx = document.getElementById('incomeChart').getContext('2d');
-
-    if (Chart.getChart("incomeChart")) {
-        Chart.getChart("incomeChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('incomeChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
-        data: {
-            labels: [],
-            datasets: [{
-                data: [],
-                backgroundColor: [
-                    '#0EA5E9', '#38BDF8', '#7DD3FC', '#BAE6FD', '#0284C7'
-                ],
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
+        data: { labels: [], datasets: [{ data: [], backgroundColor: ['#0EA5E9', '#38BDF8', '#7DD3FC', '#BAE6FD', '#0284C7'], borderWidth: 0, hoverOffset: 4 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -205,115 +162,69 @@ function initChart() {
                 legend: { position: 'right', labels: { boxWidth: 12, font: { family: "'Inter', sans-serif", size: 10 } } },
                 tooltip: {
                     callbacks: {
-                        label: function (context) {
-                            let label = ' ' + formatCurrency(context.parsed);
-                            let total = context.dataset.data.reduce((a, b) => a + b, 0);
-                            let percentage = ((context.parsed / total) * 100).toFixed(1) + '%';
-                            return label + ' (' + percentage + ')';
-                        }
-                    }
-                }
-            }
-        }
+                        label: (context) => {
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            return ` ${formatCurrency(context.parsed)} (${((context.parsed / total) * 100).toFixed(1)}%)`;
+                        },
+                    },
+                },
+            },
+        },
     });
 }
 
 function setFrequency(freq) {
     currentFrequency = freq;
-
-    const btnMonthly = document.getElementById('btnMonthly');
-    const btnYearly = document.getElementById('btnYearly');
-
-    if (freq === 'Monthly') {
-        btnMonthly.classList.add('bg-white', 'text-sky-600', 'shadow-sm');
-        btnMonthly.classList.remove('text-gray-500');
-        btnYearly.classList.remove('bg-white', 'text-sky-600', 'shadow-sm');
-        btnYearly.classList.add('text-gray-500');
-    } else {
-        btnYearly.classList.add('bg-white', 'text-sky-600', 'shadow-sm');
-        btnYearly.classList.remove('text-gray-500');
-        btnMonthly.classList.remove('bg-white', 'text-sky-600', 'shadow-sm');
-        btnMonthly.classList.add('text-gray-500');
-    }
+    const on = ['bg-white', 'text-sky-600', 'shadow-sm'];
+    const [active, inactive] = freq === 'Monthly'
+        ? [document.getElementById('btnMonthly'), document.getElementById('btnYearly')]
+        : [document.getElementById('btnYearly'), document.getElementById('btnMonthly')];
+    active.classList.add(...on); active.classList.remove('text-gray-500');
+    inactive.classList.remove(...on); inactive.classList.add('text-gray-500');
     updatePreview();
 }
 
 function updatePreview() {
     const amount = parseFloat(document.getElementById('amountInput').value) || 0;
-    let annual = 0;
-
-    if (currentFrequency === 'Monthly') {
-        annual = amount * 12;
-    } else {
-        annual = amount;
-    }
-
-    document.getElementById('previewAnnual').innerText = formatCurrencyCompact(annual);
+    document.getElementById('previewAnnual').innerText = formatCurrencyCompact(toAnnual(amount, currentFrequency));
 }
 
 function addIncome() {
     const nameInput = document.getElementById('sourceName');
-    const amountInput = document.getElementById('amountInput');
+    const amount = parseFloat(document.getElementById('amountInput').value);
+    if (!(amount > 0)) return showToast('Enter an amount above zero');
 
-    const name = nameInput.value.trim() || `Source ${incomes.length + 1}`;
-    const amount = parseFloat(amountInput.value);
-
-    if (!amount) return;
-
-    let monthlyVal = 0;
-    let annualVal = 0;
-
-    if (currentFrequency === 'Monthly') {
-        monthlyVal = amount;
-        annualVal = amount * 12;
-    } else {
-        monthlyVal = amount / 12;
-        annualVal = amount;
-    }
-
-    const income = {
+    incomes.push({
         id: Date.now(),
-        name,
+        name: nameInput.value.trim() || `Source ${incomes.length + 1}`,
         inputAmount: amount,
         frequency: currentFrequency,
-        monthlyVal,
-        annualVal
-    };
-
-    incomes.push(income);
+    });
     save();
-
-    nameInput.value = "";
+    nameInput.value = '';
     nameInput.focus();
-
-    renderList();
-    updateDashboard();
+    refresh();
 }
 
 function deleteItem(id) {
     incomes = incomes.filter(i => i.id !== id);
     save();
-    renderList();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure?')) {
-        incomes = [];
-        save();
-        renderList();
-        updateDashboard();
-    }
+    if (!confirm('Remove all income sources?')) return;
+    incomes = [];
+    save();
+    refresh();
 }
 
 function renderList() {
     const container = document.getElementById('listContainer');
     const emptyState = document.getElementById('emptyState');
-    const badge = document.getElementById('sourceCountBadge');
+    document.getElementById('sourceCountBadge').innerText = incomes.length;
 
     container.innerHTML = '';
-    badge.innerText = incomes.length;
-
     if (incomes.length === 0) {
         container.appendChild(emptyState);
         emptyState.style.display = 'flex';
@@ -326,75 +237,37 @@ function renderList() {
         el.innerHTML = `
             <div class="flex items-center gap-4 w-full sm:w-auto">
                 <div class="w-10 h-10 rounded-full bg-sky-50 text-sky-600 flex items-center justify-center font-bold text-lg border border-sky-100">
-                    <span class="item-icon">${item.name.charAt(0).toUpperCase()}</span>
+                    <span class="item-icon">${escapeHtml(item.name.charAt(0).toUpperCase())}</span>
                 </div>
                 <div>
-                    <h4 class="font-bold text-gray-800">${item.name}</h4>
-                    <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-gray-100 text-gray-500">${item.frequency}</span>
+                    <h4 class="font-bold text-gray-800">${escapeHtml(item.name)}</h4>
+                    <span class="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-gray-100 text-gray-500">${escapeHtml(item.frequency)}</span>
                 </div>
             </div>
-            
             <div class="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
                 <div class="text-right">
                     <p class="text-xs text-gray-400 uppercase">Amount</p>
                     <p class="font-bold text-sky-600">${formatCurrency(item.inputAmount)}</p>
                 </div>
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${item.id}">
+                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" aria-label="Delete ${escapeHtml(item.name)}">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                 </button>
             </div>
         `;
-
         el.querySelector('.delete-btn').addEventListener('click', () => deleteItem(item.id));
         container.appendChild(el);
     });
 }
 
 function updateDashboard() {
-    const totalMonthly = incomes.reduce((sum, item) => sum + item.monthlyVal, 0);
-    const totalAnnual = incomes.reduce((sum, item) => sum + item.annualVal, 0);
+    const annual = incomes.map(i => toAnnual(i.inputAmount, i.frequency));
+    const totalAnnual = annual.reduce((a, b) => a + b, 0);
+    const totalMonthly = incomes.reduce((s, i) => s + toMonthly(i.inputAmount, i.frequency), 0);
 
     document.getElementById('totalMonthlyDisplay').innerText = formatCurrency(totalMonthly);
     document.getElementById('totalAnnualDisplay').innerText = formatCurrencyCompact(totalAnnual);
 
-    if (myChart) {
-        if (incomes.length === 0) {
-            myChart.data.labels = [];
-            myChart.data.datasets[0].data = [];
-        } else {
-            myChart.data.labels = incomes.map(i => i.name);
-            myChart.data.datasets[0].data = incomes.map(i => i.annualVal);
-        }
-        myChart.update();
-    }
-}
-
-// Utils
-function setupSync(numInput, rngInput) {
-    if (!numInput || !rngInput) return;
-
-    numInput.addEventListener('input', () => {
-        rngInput.value = numInput.value;
-    });
-    rngInput.addEventListener('input', () => {
-        numInput.value = rngInput.value;
-        updatePreview();
-    });
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    myChart.data.labels = incomes.map(i => i.name);
+    myChart.data.datasets[0].data = annual;
+    myChart.update();
 }

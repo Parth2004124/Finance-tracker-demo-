@@ -1,7 +1,9 @@
 import { StorageService } from '../services/storage.js';
+import { emi, loanSummary, summarize } from '../services/finance.js';
+import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let loans = [];
-let monthlyIncome = 0; // Cached
+let monthlyIncome = 0;
 let myChart = null;
 
 export function render(container) {
@@ -66,6 +68,12 @@ export function render(container) {
                                 <input type="range" id="tenureRange" min="1" max="30" step="1" value="5" class="w-full">
                             </div>
 
+                            <!-- Instalments already paid -->
+                            <div class="flex justify-between items-end">
+                                <label class="text-xs font-semibold text-gray-500 uppercase tracking-wide">EMIs Already Paid <span class="normal-case font-normal text-gray-400">(months)</span></label>
+                                <input type="number" id="paidInput" value="0" min="0" class="w-20 py-1 text-right text-sm font-bold text-gray-700 bg-transparent border-b border-gray-300 focus:border-indigo-500 focus:outline-none transition-all">
+                            </div>
+
                             <!-- Preview Current Entry -->
                             <div class="bg-indigo-50 rounded-xl p-4 flex justify-between items-center mt-4 border border-indigo-100">
                                 <div>
@@ -99,6 +107,11 @@ export function render(container) {
                                 <div>
                                     <span class="block text-xs opacity-70">Total Interest</span>
                                     <span class="font-semibold" id="totalInterest">₹0</span>
+                                </div>
+                                <div class="w-px bg-white opacity-20"></div>
+                                <div>
+                                    <span class="block text-xs opacity-70">Still Owed</span>
+                                    <span class="font-semibold" id="totalOutstanding">₹0</span>
                                 </div>
                             </div>
                         </div>
@@ -137,52 +150,20 @@ export function render(container) {
 }
 
 export async function init() {
-    // 1. Restore State & Interconnect
-    const [emiData, incData] = await Promise.all([
-        StorageService.load('emi') || [],
-        StorageService.load('income') || []
-    ]);
-    loans = emiData;
-    monthlyIncome = incData.reduce((sum, item) => sum + item.amount, 0);
+    const state = await StorageService.loadAll(['emi', 'income']);
+    loans = state.emi;
+    monthlyIncome = summarize(state).monthlyIncome;
 
-    // 2. Init Chart
     initChart();
-
-    // 3. Bind UI
-    const amountInput = document.getElementById('amountInput');
-    const amountRange = document.getElementById('amountRange');
-    const rateInput = document.getElementById('rateInput');
-    const rateRange = document.getElementById('rateRange');
-    const tenureInput = document.getElementById('tenureInput');
-    const tenureRange = document.getElementById('tenureRange');
-
-    setupSync(amountInput, amountRange);
-    setupSync(rateInput, rateRange);
-    setupSync(tenureInput, tenureRange);
-
-    // Preview listeners
-    [amountInput, rateInput, tenureInput].forEach(el => {
-        el.addEventListener('input', updatePreview);
-    });
+    syncInputs(document.getElementById('amountInput'), document.getElementById('amountRange'), updatePreview);
+    syncInputs(document.getElementById('rateInput'), document.getElementById('rateRange'), updatePreview);
+    syncInputs(document.getElementById('tenureInput'), document.getElementById('tenureRange'), updatePreview);
 
     document.getElementById('addLoanBtn').addEventListener('click', addLoan);
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
-    // Initial Render
     updatePreview();
-    renderLoans();
-    updateDashboard();
-}
-
-// --- Logic ---
-
-function showToast(msg) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-        toast.innerText = msg;
-        toast.classList.remove('translate-y-20');
-        setTimeout(() => toast.classList.add('translate-y-20'), 2000);
-    }
+    refresh();
 }
 
 async function save() {
@@ -190,231 +171,144 @@ async function save() {
     showToast('Saved');
 }
 
+function refresh() {
+    renderLoans();
+    updateDashboard();
+}
+
 function initChart() {
-    const ctx = document.getElementById('portfolioChart').getContext('2d');
-
-    // Destroy previous instance if re-initializing on same canvas (though we usually clear DOM)
-    if (Chart.getChart("portfolioChart")) {
-        Chart.getChart("portfolioChart").destroy();
-    }
-
-    myChart = new Chart(ctx, {
+    const canvas = document.getElementById('portfolioChart');
+    Chart.getChart(canvas)?.destroy();
+    myChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
-        data: {
-            labels: ['Principal', 'Interest'],
-            datasets: [{
-                data: [1, 0],
-                backgroundColor: ['#4F46E5', '#A5B4FC'],
-                borderWidth: 0,
-                hoverOffset: 4
-            }]
-        },
+        data: { labels: ['Principal', 'Interest'], datasets: [{ data: [1, 0], backgroundColor: ['#4F46E5', '#A5B4FC'], borderWidth: 0, hoverOffset: 4 }] },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             cutout: '70%',
             plugins: {
                 legend: { position: 'right', labels: { boxWidth: 12, font: { family: "'Inter', sans-serif", size: 10 } } },
-                tooltip: {
-                    callbacks: {
-                        label: function (context) {
-                            return ' ' + formatCurrency(context.parsed);
-                        }
-                    }
-                }
-            }
-        }
+                tooltip: { callbacks: { label: (context) => ' ' + formatCurrency(context.parsed) } },
+            },
+        },
     });
 }
 
-function calculateEMI(p, r, n_years) {
-    let n_months = n_years * 12;
-    let r_monthly = (r / 12) / 100;
-
-    if (r === 0) return p / n_months;
-
-    let emi = p * r_monthly * Math.pow(1 + r_monthly, n_months) / (Math.pow(1 + r_monthly, n_months) - 1);
-    return emi;
+function readForm() {
+    return {
+        principal: parseFloat(document.getElementById('amountInput').value) || 0,
+        rate: parseFloat(document.getElementById('rateInput').value) || 0,
+        tenure: parseFloat(document.getElementById('tenureInput').value) || 0,
+        monthsPaid: parseInt(document.getElementById('paidInput').value, 10) || 0,
+    };
 }
 
 function updatePreview() {
-    const p = parseFloat(document.getElementById('amountInput').value) || 0;
-    const r = parseFloat(document.getElementById('rateInput').value) || 0;
-    const n = parseFloat(document.getElementById('tenureInput').value) || 0;
-
-    if (p > 0 && n > 0) {
-        const emi = calculateEMI(p, r, n);
-        document.getElementById('previewEMI').innerText = formatCurrency(emi);
-    } else {
-        document.getElementById('previewEMI').innerText = "₹0";
-    }
+    const f = readForm();
+    document.getElementById('previewEMI').innerText = formatCurrency(emi(f.principal, f.rate, f.tenure));
 }
 
 function addLoan() {
-    const loanNameInput = document.getElementById('loanName');
-    const amountInput = document.getElementById('amountInput');
-    const rateInput = document.getElementById('rateInput');
-    const tenureInput = document.getElementById('tenureInput');
+    const nameInput = document.getElementById('loanName');
+    const f = readForm();
+    if (!(f.principal > 0) || !(f.tenure > 0)) return showToast('Enter a loan amount and tenure');
+    if (f.monthsPaid < 0 || f.monthsPaid > f.tenure * 12) return showToast('EMIs paid cannot exceed the tenure');
 
-    const name = loanNameInput.value.trim() || `Loan ${loans.length + 1}`;
-    const p = parseFloat(amountInput.value);
-    const r = parseFloat(rateInput.value);
-    const n = parseFloat(tenureInput.value);
-
-    if (!p || !n) return;
-
-    const emi = calculateEMI(p, r, n);
-    const totalPayment = emi * (n * 12);
-    const totalInterest = totalPayment - p;
-
-    const loan = {
-        id: Date.now(),
-        name,
-        principal: p,
-        rate: r,
-        tenure: n,
-        emi,
-        totalInterest,
-        totalPayment
-    };
-
-    loans.push(loan);
-    save(); // Auto-save
-
-    // Reset Name
-    loanNameInput.value = "";
-    loanNameInput.focus();
-
-    renderLoans();
-    updateDashboard();
+    loans.push({ id: Date.now(), name: nameInput.value.trim() || `Loan ${loans.length + 1}`, ...f });
+    save();
+    nameInput.value = '';
+    nameInput.focus();
+    refresh();
 }
 
 function deleteLoan(id) {
     loans = loans.filter(l => l.id !== id);
     save();
-    renderLoans();
-    updateDashboard();
+    refresh();
 }
 
 function clearAll() {
-    if (confirm('Are you sure?')) {
-        loans = [];
-        save();
-        renderLoans();
-        updateDashboard();
-    }
+    if (!confirm('Remove all loans?')) return;
+    loans = [];
+    save();
+    refresh();
 }
 
 function renderLoans() {
     const container = document.getElementById('loanListContainer');
     const emptyState = document.getElementById('emptyState');
-    const badge = document.getElementById('loanCountBadge');
+    document.getElementById('loanCountBadge').innerText = loans.length;
 
     container.innerHTML = '';
-    badge.innerText = loans.length;
-
     if (loans.length === 0) {
         container.appendChild(emptyState);
         emptyState.style.display = 'flex';
         return;
     }
 
-    // Keep emptyState in DOM but hidden if needed, or just recreate it. 
-    // Here we just wiped innerHTML, so we lost emptyState. That's fine, we reconstruct items.
-
     [...loans].reverse().forEach(loan => {
+        const s = loanSummary(loan);
         const item = document.createElement('div');
         item.className = 'bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4 relative group hover:shadow-md transition-shadow';
         item.innerHTML = `
             <div class="flex items-center gap-4 w-full sm:w-auto">
                 <div class="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold text-lg border border-indigo-100">
-                    <span>${loan.name.charAt(0).toUpperCase()}</span>
+                    <span>${escapeHtml(loan.name.charAt(0).toUpperCase())}</span>
                 </div>
                 <div>
-                    <h4 class="font-bold text-gray-800">${loan.name}</h4>
-                    <p class="text-xs text-gray-500"><span>${loan.rate}</span>% for <span>${loan.tenure}</span> Years</p>
+                    <h4 class="font-bold text-gray-800">${escapeHtml(loan.name)}</h4>
+                    <p class="text-xs text-gray-500">${loan.rate}% for ${loan.tenure} years · ${s.monthsLeft} EMIs left</p>
                 </div>
             </div>
-            
             <div class="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
                 <div class="text-right">
                     <p class="text-xs text-gray-400 uppercase">Monthly</p>
-                    <p class="font-bold text-indigo-600">${formatCurrency(loan.emi)}</p>
+                    <p class="font-bold text-indigo-600">${formatCurrency(s.emi)}</p>
                 </div>
                 <div class="text-right hidden sm:block">
-                    <p class="text-xs text-gray-400 uppercase">Principal</p>
-                    <p class="font-semibold text-gray-700">${formatCurrencyCompact(loan.principal)}</p>
+                    <p class="text-xs text-gray-400 uppercase">Still Owed</p>
+                    <p class="font-semibold text-gray-700">${formatCurrencyCompact(s.outstanding)}</p>
                 </div>
-                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" data-id="${loan.id}">
+                <button class="delete-btn text-gray-300 hover:text-red-500 transition-colors p-2" aria-label="Delete ${escapeHtml(loan.name)}">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                 </button>
             </div>
         `;
-
         item.querySelector('.delete-btn').addEventListener('click', () => deleteLoan(loan.id));
         container.appendChild(item);
     });
 }
 
 function updateDashboard() {
-    const totalMonthly = loans.reduce((sum, loan) => sum + loan.emi, 0);
-    const totalPrincipal = loans.reduce((sum, loan) => sum + loan.principal, 0);
-    const totalInterest = loans.reduce((sum, loan) => sum + loan.totalInterest, 0);
+    const rows = loans.map(l => ({ ...l, ...loanSummary(l) }));
+    const active = rows.filter(r => r.monthsLeft > 0);
+    const totalMonthly = active.reduce((s, r) => s + r.emi, 0);
+    const totalPrincipal = rows.reduce((s, r) => s + r.principal, 0);
+    const totalInterest = rows.reduce((s, r) => s + r.totalInterest, 0);
+    const totalOutstanding = rows.reduce((s, r) => s + r.outstanding, 0);
 
     document.getElementById('totalMonthlyEMI').innerText = formatCurrency(totalMonthly);
-    document.getElementById('totalPrincipal').innerText = formatCurrency(totalPrincipal);
-    document.getElementById('totalInterest').innerText = formatCurrency(totalInterest);
+    document.getElementById('totalPrincipal').innerText = formatCurrencyCompact(totalPrincipal);
+    document.getElementById('totalInterest').innerText = formatCurrencyCompact(totalInterest);
+    document.getElementById('totalOutstanding').innerText = formatCurrencyCompact(totalOutstanding);
 
-    // Dynamic Debt-to-Income Ratio
-    if (monthlyIncome > 0) {
-        const dti = ((totalMonthly / monthlyIncome) * 100).toFixed(1);
-        const cardTitle = document.querySelector('.text-indigo-200.text-xs');
-        if (cardTitle) {
-            const color = dti > 40 ? 'text-red-300' : 'text-indigo-200';
-            cardTitle.innerHTML = `Total Monthly EMI <span class="${color} ml-2">(${dti}% of Income)</span>`;
-        }
-    }
-
-    if (myChart) {
-        if (loans.length === 0) {
-            myChart.data.datasets[0].data = [1, 0];
-            myChart.data.datasets[0].backgroundColor = ['#E5E7EB', '#E5E7EB'];
+    const cardTitle = document.querySelector('.text-indigo-200.text-xs');
+    if (cardTitle) {
+        if (monthlyIncome > 0 && totalMonthly > 0) {
+            const dti = (totalMonthly / monthlyIncome) * 100;
+            cardTitle.innerHTML = `Total Monthly EMI <span class="${dti > 40 ? 'text-red-300' : 'text-indigo-200'} ml-2">(${dti.toFixed(1)}% of Income)</span>`;
         } else {
-            myChart.data.datasets[0].data = [totalPrincipal, totalInterest];
-            myChart.data.datasets[0].backgroundColor = ['#4F46E5', '#C084FC'];
+            cardTitle.innerText = 'Total Monthly EMI';
         }
-        myChart.update();
     }
-}
 
-// Helpers
-
-function setupSync(numInput, rngInput) {
-    if (!numInput || !rngInput) return;
-
-    numInput.addEventListener('input', () => {
-        rngInput.value = numInput.value;
-        updatePreview();
-    });
-    rngInput.addEventListener('input', () => {
-        numInput.value = rngInput.value;
-        updatePreview();
-    });
-}
-
-function formatCurrency(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0
-    }).format(num);
-}
-
-function formatCurrencyCompact(num) {
-    return new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        notation: 'compact',
-        maximumFractionDigits: 1
-    }).format(num);
+    const ds = myChart.data.datasets[0];
+    if (rows.length === 0) {
+        ds.data = [1, 0];
+        ds.backgroundColor = ['#E5E7EB', '#E5E7EB'];
+    } else {
+        ds.data = [totalPrincipal, totalInterest];
+        ds.backgroundColor = ['#4F46E5', '#C084FC'];
+    }
+    myChart.update();
 }
