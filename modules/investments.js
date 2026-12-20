@@ -204,6 +204,8 @@ export async function init() {
     document.getElementById('addInvestBtn').addEventListener('click', addInvestment);
     document.getElementById('typeInput').addEventListener('change', toggleNavBlock);
     document.getElementById('fetchNavBtn').addEventListener('click', fetchNavIntoForm);
+    // A fetched NAV only describes the scheme and units it was fetched for.
+    for (const id of ['schemeInput', 'unitsInput']) document.getElementById(id).addEventListener('input', clearPendingNav);
     toggleNavBlock();
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
@@ -256,6 +258,12 @@ function updatePreview() {
 
 let pendingNav = null; // { schemeCode, schemeName, nav, date, units } once fetched for the form
 
+function clearPendingNav() {
+    if (!pendingNav) return;
+    pendingNav = null;
+    document.getElementById('navStatus').innerText = 'Inputs changed: fetch the NAV again.';
+}
+
 function toggleNavBlock() {
     const isFund = document.getElementById('typeInput').value === 'Mutual Fund';
     document.getElementById('navBlock').classList.toggle('hidden', !isFund);
@@ -274,7 +282,7 @@ async function fetchNavIntoForm() {
     status.innerText = 'Fetching…';
     try {
         const n = await fetchLatestNav(document.getElementById('schemeInput').value);
-        pendingNav = { ...n, units };
+        pendingNav = { ...n, units, schemeInput: document.getElementById('schemeInput').value.trim() };
         const value = markToMarket(units, n.nav);
         const cur = document.getElementById('currentInput');
         cur.value = value;
@@ -317,8 +325,10 @@ function addInvestment() {
         current,
     };
     // Keep the NAV link only if the value shown is still the one we marked to market.
-    if (type === 'Mutual Fund' && pendingNav && current === markToMarket(pendingNav.units, pendingNav.nav)) {
-        Object.assign(item, { schemeCode: String(pendingNav.schemeCode ?? document.getElementById('schemeInput').value), units: pendingNav.units, nav: pendingNav.nav, navDate: pendingNav.date });
+    if (type === 'Mutual Fund' && pendingNav && current === markToMarket(pendingNav.units, pendingNav.nav)
+        && parseFloat(document.getElementById('unitsInput').value) === pendingNav.units
+        && document.getElementById('schemeInput').value.trim() === pendingNav.schemeInput) {
+        Object.assign(item, { schemeCode: String(pendingNav.schemeCode ?? pendingNav.schemeInput), units: pendingNav.units, nav: pendingNav.nav, navDate: pendingNav.date });
     }
     investments.push(item);
     pendingNav = null;
