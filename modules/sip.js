@@ -1,5 +1,6 @@
 import { StorageService } from '../services/storage.js';
 import { sipFutureValue, sipSummary } from '../services/finance.js';
+import { SIP_PRESETS } from '../services/market.js';
 import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let sips = [];
@@ -53,9 +54,13 @@ export function render(container) {
                             <div>
                                 <div class="flex justify-between items-end mb-2">
                                     <label class="text-xs font-semibold text-gray-500 uppercase tracking-wide">Expected Return (%)</label>
-                                    <input type="number" id="rateInput" value="12" step="0.5" class="w-20 py-1 text-right text-sm font-bold text-gray-700 bg-transparent border-b border-gray-300 focus:border-emerald-500 focus:outline-none transition-all">
+                                    <input type="number" id="rateInput" value="12" step="0.1" class="w-20 py-1 text-right text-sm font-bold text-gray-700 bg-transparent border-b border-gray-300 focus:border-emerald-500 focus:outline-none transition-all">
                                 </div>
-                                <input type="range" id="rateRange" min="1" max="30" step="0.5" value="12" class="w-full text-emerald-500">
+                                <input type="range" id="rateRange" min="1" max="30" step="0.1" value="12" class="w-full text-emerald-500">
+                                <div class="flex flex-wrap gap-2 mt-3">
+                                    ${SIP_PRESETS.map(p => `<button type="button" data-preset="${p.id}" class="rate-preset text-[11px] font-semibold px-2.5 py-1 rounded-full border border-emerald-200 text-emerald-700 bg-emerald-50 hover:bg-emerald-100">${escapeHtml(p.label)}</button>`).join('')}
+                                </div>
+                                <p id="presetNote" class="hidden text-[11px] text-gray-500 mt-2 leading-snug"></p>
                             </div>
 
                             <!-- Tenure -->
@@ -150,6 +155,7 @@ export async function init() {
     syncInputs(document.getElementById('tenureInput'), document.getElementById('tenureRange'), updatePreview);
 
     document.getElementById('addSipBtn').addEventListener('click', addSIP);
+    document.querySelectorAll('.rate-preset').forEach(btn => btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     updatePreview();
@@ -289,4 +295,16 @@ function updateDashboard() {
         ds.backgroundColor = ['#374151', '#10B981'];
     }
     myChart.update();
+}
+
+/** Fill the return rate from a preset and show where that rate comes from. */
+function applyPreset(presetId) {
+    const p = SIP_PRESETS.find(x => x.id === presetId);
+    if (!p) return;
+    document.getElementById('rateInput').value = p.rate;
+    document.getElementById('rateRange').value = p.rate;
+    const note = document.getElementById('presetNote');
+    note.innerText = p.note;
+    note.classList.remove('hidden');
+    updatePreview();
 }

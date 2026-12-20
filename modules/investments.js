@@ -1,5 +1,6 @@
 import { StorageService } from '../services/storage.js';
 import { investmentSummary, summarize } from '../services/finance.js';
+import { SMALL_SAVINGS, UTI_NIFTY50_DIRECT, fetchLatestNav, markToMarket } from '../services/market.js';
 import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let investments = [];
@@ -76,6 +77,23 @@ export function render(container) {
                                 <input type="range" id="investedRange" min="1000" max="1000000" step="1000" value="50000" class="w-full text-violet-500">
                             </div>
 
+                            <!-- Mutual fund: mark units to the published NAV -->
+                            <div id="navBlock" class="hidden rounded-xl border border-pink-100 bg-pink-50/40 p-4 space-y-3">
+                                <p class="text-xs font-semibold text-pink-700 uppercase tracking-wide">Value at published NAV (mfapi.in)</p>
+                                <div class="grid grid-cols-2 gap-3">
+                                    <label class="text-[11px] text-gray-500">Scheme code
+                                        <input type="text" inputmode="numeric" id="schemeInput" value="${UTI_NIFTY50_DIRECT}" class="mt-1 w-full px-3 py-1.5 text-sm bg-white border border-pink-100 rounded-lg focus:ring-2 focus:ring-pink-400 focus:outline-none">
+                                    </label>
+                                    <label class="text-[11px] text-gray-500">Units held
+                                        <input type="number" id="unitsInput" value="" step="0.001" min="0" placeholder="e.g. 553.150" class="mt-1 w-full px-3 py-1.5 text-sm bg-white border border-pink-100 rounded-lg focus:ring-2 focus:ring-pink-400 focus:outline-none">
+                                    </label>
+                                </div>
+                                <div class="flex items-center justify-between gap-3">
+                                    <p id="navStatus" class="text-[11px] text-gray-500">Fetch the latest NAV to fill Current Value.</p>
+                                    <button id="fetchNavBtn" class="shrink-0 bg-pink-600 hover:bg-pink-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">Fetch NAV</button>
+                                </div>
+                            </div>
+
                             <!-- Current Value -->
                             <div>
                                 <div class="flex justify-between items-end mb-2">
@@ -134,6 +152,22 @@ export function render(container) {
                         </div>
                     </div>
 
+                    <!-- Published small-savings rates -->
+                    <div id="smallSavingsCard" class="bg-white rounded-3xl p-5 shadow-lg border border-gray-100">
+                        <div class="flex flex-wrap justify-between items-baseline gap-2 mb-3">
+                            <h3 class="text-xs font-bold text-gray-500 uppercase tracking-wide">Small-savings rates · ${SMALL_SAVINGS.period}</h3>
+                            <span class="text-[10px] text-gray-400">${SMALL_SAVINGS.source}</span>
+                        </div>
+                        <div class="grid grid-cols-5 gap-2 text-center">
+                            ${SMALL_SAVINGS.rates.map(r => `
+                            <div class="rounded-xl bg-violet-50/60 border border-violet-100 py-2" title="${r.name}">
+                                <p class="text-[10px] font-bold text-violet-500 uppercase">${r.scheme}</p>
+                                <p class="text-lg font-bold text-violet-900">${r.rate.toFixed(1)}%</p>
+                            </div>`).join('')}
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-2">Reset by the government each quarter. Use these when adding a PPF or NSC holding under Fixed Deposit / Debt.</p>
+                    </div>
+
                     <!-- Active List -->
                     <div class="glass-panel rounded-3xl flex-grow overflow-hidden flex flex-col bg-white/80 shadow-lg min-h-[300px]">
                         <div class="p-5 border-b border-gray-100 flex justify-between items-center bg-violet-50/30">
@@ -168,6 +202,11 @@ export async function init() {
     syncInputs(document.getElementById('currentInput'), document.getElementById('currentRange'), updatePreview);
 
     document.getElementById('addInvestBtn').addEventListener('click', addInvestment);
+    document.getElementById('typeInput').addEventListener('change', toggleNavBlock);
+    document.getElementById('fetchNavBtn').addEventListener('click', fetchNavIntoForm);
+    // A fetched NAV only describes the scheme and units it was fetched for.
+    for (const id of ['schemeInput', 'unitsInput']) document.getElementById(id).addEventListener('input', clearPendingNav);
+    toggleNavBlock();
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     updatePreview();
@@ -217,19 +256,83 @@ function updatePreview() {
     el.innerText = plText(s.diff, s.percent);
 }
 
+let pendingNav = null; // { schemeCode, schemeName, nav, date, units } once fetched for the form
+
+function clearPendingNav() {
+    if (!pendingNav) return;
+    pendingNav = null;
+    document.getElementById('navStatus').innerText = 'Inputs changed: fetch the NAV again.';
+}
+
+function toggleNavBlock() {
+    const isFund = document.getElementById('typeInput').value === 'Mutual Fund';
+    document.getElementById('navBlock').classList.toggle('hidden', !isFund);
+    if (!isFund) pendingNav = null;
+}
+
+function navLabel(n) {
+    const when = n.date ? new Date(n.date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'latest';
+    return `NAV ₹${n.nav.toFixed(4)} on ${when}`;
+}
+
+async function fetchNavIntoForm() {
+    const status = document.getElementById('navStatus');
+    const units = parseFloat(document.getElementById('unitsInput').value);
+    if (!(units > 0)) return showToast('Enter the units you hold');
+    status.innerText = 'Fetching…';
+    try {
+        const n = await fetchLatestNav(document.getElementById('schemeInput').value);
+        pendingNav = { ...n, units, schemeInput: document.getElementById('schemeInput').value.trim() };
+        const value = markToMarket(units, n.nav);
+        const cur = document.getElementById('currentInput');
+        cur.value = value;
+        document.getElementById('currentRange').value = value;
+        const nameInput = document.getElementById('assetName');
+        if (!nameInput.value.trim() && n.schemeName) nameInput.value = n.schemeName;
+        status.innerHTML = `${escapeHtml(navLabel(n))} · ${units} units = <b>${formatCurrency(value)}</b>`;
+        updatePreview();
+    } catch (e) {
+        pendingNav = null;
+        status.innerText = `Could not fetch NAV: ${e.message}`;
+    }
+}
+
+async function refreshNav(id) {
+    const item = investments.find(i => i.id === id);
+    if (!item?.schemeCode) return;
+    try {
+        const n = await fetchLatestNav(item.schemeCode);
+        Object.assign(item, { nav: n.nav, navDate: n.date, current: markToMarket(item.units, n.nav) });
+        save();
+        refresh();
+    } catch (e) {
+        showToast(`NAV refresh failed: ${e.message}`);
+    }
+}
+
 function addInvestment() {
     const nameInput = document.getElementById('assetName');
     const invested = parseFloat(document.getElementById('investedInput').value);
     const current = parseFloat(document.getElementById('currentInput').value);
     if (!(invested >= 0) || !(current >= 0)) return showToast('Enter invested and current values');
 
-    investments.push({
+    const type = document.getElementById('typeInput').value;
+    const item = {
         id: Date.now(),
         name: nameInput.value.trim() || `Asset ${investments.length + 1}`,
-        type: document.getElementById('typeInput').value,
+        type,
         invested,
         current,
-    });
+    };
+    // Keep the NAV link only if the value shown is still the one we marked to market.
+    if (type === 'Mutual Fund' && pendingNav && current === markToMarket(pendingNav.units, pendingNav.nav)
+        && parseFloat(document.getElementById('unitsInput').value) === pendingNav.units
+        && document.getElementById('schemeInput').value.trim() === pendingNav.schemeInput) {
+        Object.assign(item, { schemeCode: String(pendingNav.schemeCode ?? pendingNav.schemeInput), units: pendingNav.units, nav: pendingNav.nav, navDate: pendingNav.date });
+    }
+    investments.push(item);
+    pendingNav = null;
+    document.getElementById('navStatus').innerText = 'Fetch the latest NAV to fill Current Value.';
     save();
     nameInput.value = '';
     nameInput.focus();
@@ -275,6 +378,8 @@ function renderList() {
                     <div class="flex gap-2 text-[10px] font-bold uppercase tracking-wide mt-1">
                         <span class="inline-block px-2 py-0.5 rounded bg-gray-100 text-gray-500">${escapeHtml(item.type)}</span>
                     </div>
+                    ${item.schemeCode ? `<p class="text-[11px] text-pink-600 mt-1">${Number(item.units).toFixed(3)} units · ${escapeHtml(navLabel({ nav: item.nav, date: item.navDate }))} · mfapi.in
+                        <button class="nav-refresh underline ml-1 hover:text-pink-800">refresh</button></p>` : ''}
                 </div>
             </div>
             <div class="flex items-center gap-6 w-full sm:w-auto justify-between sm:justify-end">
@@ -292,6 +397,7 @@ function renderList() {
             </div>
         `;
         div.querySelector('.delete-btn').addEventListener('click', () => deleteItem(item.id));
+        div.querySelector('.nav-refresh')?.addEventListener('click', () => refreshNav(item.id));
         listContainer.appendChild(div);
     });
 }

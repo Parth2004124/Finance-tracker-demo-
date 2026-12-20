@@ -1,5 +1,6 @@
 import { StorageService } from '../services/storage.js';
 import { emi, loanSummary, summarize } from '../services/finance.js';
+import { LOAN_PRESETS } from '../services/market.js';
 import { formatCurrency, formatCurrencyCompact, escapeHtml, showToast, syncInputs } from '../services/format.js';
 
 let loans = [];
@@ -57,6 +58,10 @@ export function render(container) {
                                     <input type="number" id="rateInput" value="8.5" step="0.1" class="w-20 py-1 text-right text-sm font-bold text-gray-700 bg-transparent border-b border-gray-300 focus:border-indigo-500 focus:outline-none transition-all">
                                 </div>
                                 <input type="range" id="rateRange" min="1" max="30" step="0.1" value="8.5" class="w-full">
+                                <div class="flex flex-wrap gap-2 mt-3">
+                                    ${LOAN_PRESETS.map(p => `<button type="button" data-preset="${p.id}" class="rate-preset text-[11px] font-semibold px-2.5 py-1 rounded-full border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100">${escapeHtml(p.label)}</button>`).join('')}
+                                </div>
+                                <p id="presetNote" class="hidden text-[11px] text-gray-500 mt-2 leading-snug"></p>
                             </div>
 
                             <!-- Tenure -->
@@ -160,6 +165,7 @@ export async function init() {
     syncInputs(document.getElementById('tenureInput'), document.getElementById('tenureRange'), updatePreview);
 
     document.getElementById('addLoanBtn').addEventListener('click', addLoan);
+    document.querySelectorAll('.rate-preset').forEach(btn => btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
     document.getElementById('clearAllBtn').addEventListener('click', clearAll);
 
     updatePreview();
@@ -311,4 +317,20 @@ function updateDashboard() {
         ds.backgroundColor = ['#4F46E5', '#C084FC'];
     }
     myChart.update();
+}
+
+/** Fill rate and tenure from a lender's published rate and show its source. */
+function applyPreset(presetId) {
+    const p = LOAN_PRESETS.find(x => x.id === presetId);
+    if (!p) return;
+    for (const [field, value] of [['rate', p.rate], ['tenure', p.tenure]]) {
+        document.getElementById(`${field}Input`).value = value;
+        document.getElementById(`${field}Range`).value = value;
+    }
+    const name = document.getElementById('loanName');
+    if (!name.value.trim()) name.value = p.type;
+    const note = document.getElementById('presetNote');
+    note.innerText = p.note;
+    note.classList.remove('hidden');
+    updatePreview();
 }

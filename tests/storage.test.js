@@ -57,3 +57,17 @@ test('free-form will document round-trips through the sheet as JSON', async () =
     await new Promise(r => setTimeout(r, 0));
     assert.deepEqual(JSON.parse(fetchCalls[0].body.data[0].json), { testator: 'A', bequests: [{ to: 'B' }] });
 });
+
+test('a fund holding keeps its scheme code, units and NAV date; plain holdings get empty NAV fields', () => {
+    const [fund, stock] = normalise('investments', [
+        { id: 1, name: 'UTI Nifty 50', type: 'Mutual Fund', invested: 90000, current: '99988.72', schemeCode: 120716, units: '553.15', nav: '180.7624', navDate: '2026-12-17' },
+        { id: 2, name: 'Reliance', type: 'Stocks', invested: 10000, current: 12000 },
+    ]);
+    assert.equal(fund.schemeCode, '120716');
+    assert.equal(fund.units, 553.15);
+    assert.equal(fund.nav, 180.7624);
+    assert.equal(fund.navDate, '2026-12-17');
+    assert.equal(fund.current, 99988.72);
+    assert.equal(stock.schemeCode, '');
+    assert.equal(stock.units, 0);
+});
