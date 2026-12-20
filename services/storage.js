@@ -26,7 +26,7 @@ export const SCHEMAS = {
     income: { kind: 'list', fields: { id, name: str, inputAmount: num, frequency: str } },
     expenses: { kind: 'list', fields: { id, name: str, category: str, inputAmount: num, frequency: str } },
     emi: { kind: 'list', fields: { id, name: str, principal: num, rate: num, tenure: num, monthsPaid: num } },
-    investments: { kind: 'list', fields: { id, name: str, type: str, invested: num, current: num } },
+    investments: { kind: 'list', fields: { id, name: str, type: str, invested: num, current: num, schemeCode: str, units: num, nav: num, navDate: str } },
     sip: { kind: 'list', fields: { id, name: str, investment: num, rate: num, tenure: num } },
     networth: { kind: 'list', fields: { id, type: str, name: str, category: str, amount: num } },
     insurance: { kind: 'list', fields: { id, name: str, type: str, premium: num, cover: num, frequency: str, renewalDate: str } },
